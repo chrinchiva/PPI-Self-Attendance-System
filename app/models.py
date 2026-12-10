@@ -1,0 +1,218 @@
+"""Database models. All datetimes are stored as naive local time (Asia/Phnom_Penh)."""
+from datetime import datetime, date, time
+from sqlalchemy import (String, Integer, BigInteger, Float, Boolean, Date, Time, DateTime, Text,
+                        ForeignKey, UniqueConstraint)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from .db import Base
+
+
+class Faculty(Base):
+    __tablename__ = "faculties"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name_en: Mapped[str] = mapped_column(String(100), unique=True)
+    name_km: Mapped[str] = mapped_column(String(150), default="")
+    head_teacher_id: Mapped[int | None] = mapped_column(ForeignKey("teachers.id", use_alter=True), nullable=True)
+
+
+class Teacher(Base):
+    __tablename__ = "teachers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    teacher_code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str | None] = mapped_column(String(30))
+    faculty_id: Mapped[int] = mapped_column(ForeignKey("faculties.id"))
+    telegram_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
+    status: Mapped[str] = mapped_column(String(15), default="unlinked")  # unlinked|pending|approved|blocked
+    role: Mapped[str] = mapped_column(String(15), default="teacher")  # teacher|head|admin|superadmin
+    lang: Mapped[str] = mapped_column(String(3), default="km")
+    invite_token: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    notify: Mapped[bool] = mapped_column(Boolean, default=True)  # reminders on/off
+    faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
+
+
+class ClassGroup(Base):
+    __tablename__ = "classes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    faculty_id: Mapped[int] = mapped_column(ForeignKey("faculties.id"))
+    name: Mapped[str] = mapped_column(String(80))  # e.g. "Group A"
+    shift: Mapped[str] = mapped_column(String(10), default="morning")
+    year: Mapped[int] = mapped_column(Integer, default=1)  # study year 1..6
+    faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    faculty_id: Mapped[int] = mapped_column(ForeignKey("faculties.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    year: Mapped[int] = mapped_column(Integer, default=0)  # 0 = all years
+    faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
+
+
+class Campus(Base):
+    """Geofence point. Multiple campuses supported."""
+    __tablename__ = "campuses"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(80))
+    lat: Mapped[float] = mapped_column(Float)
+    lng: Mapped[float] = mapped_column(Float)
+    radius_m: Mapped[float] = mapped_column(Float, default=150)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SessionSlot(Base):
+    """Configurable teaching session (1.5h each by default)."""
+    __tablename__ = "session_slots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shift: Mapped[str] = mapped_column(String(10))  # morning|afternoon|evening
+    number: Mapped[int] = mapped_column(Integer)  # 1.. within shift
+    start: Mapped[time] = mapped_column(Time)
+    end: Mapped[time] = mapped_column(Time)
+    __table_args__ = (UniqueConstraint("shift", "number"),)
+
+    @property
+    def label(self) -> str:
+        return f"{self.shift.title()} {self.number} · {self.start:%H:%M}-{self.end:%H:%M}"
+
+
+class TimetableEntry(Base):
+    __tablename__ = "timetable"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    weekday: Mapped[int] = mapped_column(Integer)  # 0=Mon .. 6=Sun
+    slot_id: Mapped[int] = mapped_column(ForeignKey("session_slots.id"))
+    class_id: Mapped[int] = mapped_column(ForeignKey("classes.id"))
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("teachers.id"))
+    room: Mapped[str | None] = mapped_column(String(40))
+
+
+class Holiday(Base):
+    __tablename__ = "holidays"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    day: Mapped[date] = mapped_column(Date, unique=True)
+    name: Mapped[str] = mapped_column(String(120), default="")
+
+
+class TeacherAttendance(Base):
+    __tablename__ = "teacher_attendance"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("teachers.id"), index=True)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("session_slots.id"))
+    class_id: Mapped[int] = mapped_column(ForeignKey("classes.id"))
+    subject_id: Mapped[int] = mapped_column(ForeignKey("subjects.id"))
+    start_time: Mapped[datetime] = mapped_column(DateTime)
+    end_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(15), default="open")  # open|closed|auto_closed
+    is_late: Mapped[bool] = mapped_column(Boolean, default=False)
+    late_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    early_end: Mapped[bool] = mapped_column(Boolean, default=False)
+    missing_checkout: Mapped[bool] = mapped_column(Boolean, default=False)
+    duration_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    in_lat: Mapped[float | None] = mapped_column(Float)
+    in_lng: Mapped[float | None] = mapped_column(Float)
+    in_distance_m: Mapped[float | None] = mapped_column(Float)
+    in_accuracy_m: Mapped[float | None] = mapped_column(Float)
+    out_lat: Mapped[float | None] = mapped_column(Float)
+    out_lng: Mapped[float | None] = mapped_column(Float)
+    out_distance_m: Mapped[float | None] = mapped_column(Float)
+    method: Mapped[str] = mapped_column(String(10), default="gps")  # gps|qr|manual
+    flags: Mapped[str] = mapped_column(String(200), default="")  # comma list: low_accuracy,same_coords,...
+    note: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (UniqueConstraint("teacher_id", "day", "slot_id", name="uq_teacher_day_slot"),)
+
+
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    actor: Mapped[str] = mapped_column(String(60))
+    action: Mapped[str] = mapped_column(String(40))
+    entity: Mapped[str] = mapped_column(String(40))
+    entity_id: Mapped[int | None] = mapped_column(Integer)
+    detail: Mapped[str] = mapped_column(Text, default="")
+
+
+class Student(Base):
+    __tablename__ = "students"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    student_code: Mapped[str] = mapped_column(String(30), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    class_id: Mapped[int] = mapped_column(ForeignKey("classes.id"))
+    phone: Mapped[str | None] = mapped_column(String(30))
+    telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
+    invite_token: Mapped[str | None] = mapped_column(String(40), nullable=True)  # printed on the student's QR card
+    lang: Mapped[str] = mapped_column(String(3), default="km")
+    klass: Mapped[ClassGroup] = relationship(foreign_keys=[class_id])
+
+
+class User(Base):
+    """Dashboard login (separate from Telegram teachers)."""
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(40), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(15), default="admin")  # admin|superadmin|head
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class StudentAttendance(Base):
+    """One row per student per teaching session (linked to the teacher's check-in record)."""
+    __tablename__ = "student_attendance"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ta_id: Mapped[int] = mapped_column(ForeignKey("teacher_attendance.id"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id"))
+    day: Mapped[date] = mapped_column(Date, index=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("classes.id"))
+    status: Mapped[str] = mapped_column(String(12), default="present")  # present|absent|late|permission
+    note: Mapped[str | None] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    updated_by: Mapped[str] = mapped_column(String(40), default="")
+    method: Mapped[str] = mapped_column(String(10), default="teacher")  # teacher | self (QR/Telegram + location)
+    lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    distance_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    __table_args__ = (UniqueConstraint("ta_id", "student_id", name="uq_ta_student"),)
+
+
+class SessionSurvey(Base):
+    __tablename__ = "session_surveys"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ta_id: Mapped[int] = mapped_column(ForeignKey("teacher_attendance.id"), unique=True)
+    issues: Mapped[str] = mapped_column(String(200), default="")  # csv: none,equipment,room,few_students,other
+    remarks: Mapped[str | None] = mapped_column(Text)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class LeaveRequest(Base):
+    __tablename__ = "leave_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("teachers.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(15), default="personal")  # sick|personal|mission|other
+    date_from: Mapped[date] = mapped_column(Date)
+    date_to: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending|approved|rejected|cancelled
+    comment: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[str | None] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    substitute_id: Mapped[int | None] = mapped_column(ForeignKey("teachers.id"), nullable=True)
+
+
+class ReminderLog(Base):
+    """Prevents duplicate reminders (one per teacher/day/slot/kind)."""
+    __tablename__ = "reminder_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(Integer)
+    day: Mapped[date] = mapped_column(Date)
+    slot_id: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(15))
+    __table_args__ = (UniqueConstraint("teacher_id", "day", "slot_id", "kind", name="uq_reminder"),)

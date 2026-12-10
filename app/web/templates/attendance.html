@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% from "_ui.html" import badge, icon %}{% block h1 %}{{ nav.attendance }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row"><label class="f">Date<input type="date" name="day" value="{{ day }}" class="inp"></label>
+<label class="f">Faculty<select name="faculty" class="inp"><option value="0">All</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Teacher<select name="teacher" class="inp"><option value="0">All</option>{% for t in teachers %}<option value="{{ t.id }}" {{ 'selected' if t.id==tid }}>{{ t.name }}</option>{% endfor %}</select></label>
+<button class="btn">Show</button><span class="sp"></span><a class="btn s" href="/attendance/export.xlsx?day={{ day }}&faculty={{ f }}&teacher={{ tid }}">{{ icon('download') }} Excel</a></form></div>
+<div class="card" style="margin-bottom:1rem"><div class="row"><label class="f">Search<span class="search"><input class="inp" data-search="at" placeholder="Teacher, class, status…"></span></label><span class="chip" data-found="at"></span></div></div>
+<div class="card scroll" style="margin-bottom:1rem"><table class="tbl" id="at"><thead><tr><th>Teacher</th><th>Session</th><th>Class / Subject</th><th>Start</th><th>End</th><th>Min</th><th>Status</th><th>Flags</th><th></th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ x.t.name }}</b></td><td>{{ x.slot.label }}</td><td>{{ class_label(x.c) if x.c }}<br><small style="color:var(--muted)">{{ x.s.name if x.s }}</small></td>
+<td>{{ x.r.start_time.strftime('%H:%M') }} {% if x.r.is_late %}{{ badge('late','+'~x.r.late_minutes~'m') }}{% endif %}</td>
+<td>{{ x.r.end_time.strftime('%H:%M') if x.r.end_time else '-' }} {% if x.r.early_end %}{{ badge('late','early') }}{% endif %}</td><td>{{ x.r.duration_min or '' }}</td>
+<td>{{ badge(x.r.status) }}{% if x.r.method=='manual' %} {{ badge('manual') }}{% endif %}</td>
+<td>{% for fl in x.r.flags.split(',') if fl %}<span class="badge b-warn">{{ fl }}</span> {% endfor %}{% if x.r.missing_checkout %}<span class="badge b-danger">no check-out</span>{% endif %}</td>
+<td><a class="btn s sm" href="/attendance/{{ x.r.id }}">Edit</a></td></tr>
+{% else %}<tr><td colspan="9" class="empty">No records for this day.</td></tr>{% endfor %}</tbody></table></div>
+<div class="card"><h2>Add manual record (forgot to check in, etc.)</h2><form method="post" action="/attendance/add/manual" class="row">
+<label class="f">Teacher<select name="teacher_id" class="inp">{% for t in teachers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
+<label class="f">Date<input type="date" name="day" value="{{ day }}" class="inp" required></label>
+<label class="f">Session<select name="slot_id" class="inp">{% for s in slots %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}</select></label>
+<label class="f">Class<select name="class_id" class="inp">{% for c in classes %}<option value="{{ c.id }}">{{ class_label(c) }}</option>{% endfor %}</select></label>
+<label class="f">Subject<select name="subject_id" class="inp">{% for s in subjects %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label class="f">Start<input type="datetime-local" name="start_time" class="inp" required></label><label class="f">End<input type="datetime-local" name="end_time" class="inp"></label>
+<label class="f">Reason (required)<input name="reason" class="inp" required></label><button class="btn">Add record</button></form></div>{% endblock %}

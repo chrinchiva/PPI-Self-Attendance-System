@@ -1,0 +1,34 @@
+{% from "_ui.html" import badge, stat, icon %}
+{% if not bot.online %}<div class="card" style="margin-bottom:1rem;border-left:4px solid var(--danger);background:color-mix(in srgb,var(--danger) 8%,var(--card))"><b style="color:var(--danger)">{{ icon('alert') }} Telegram bot is OFFLINE</b> - teachers and students cannot check in. Open the "PPI Bot" window or run <span class="kbd">start.bat</span>.</div>{% endif %}
+{% if holiday %}<div class="card" style="--c:var(--info);margin-bottom:1rem;border-left:4px solid var(--info)">{{ badge('holiday') }} Today is a holiday / no-class day. Reminders and absence alarms are paused.</div>{% endif %}
+{% if missing %}<div class="card" style="margin-bottom:1rem;border-left:4px solid var(--danger);background:color-mix(in srgb,var(--danger) 8%,var(--card))">
+<b style="color:var(--danger)">{{ icon('alert') }} {{ missing|length }} teacher(s) not checked in</b> - see the red list below.</div>{% endif %}
+<div class="grid g5" style="margin-bottom:1.2rem">
+{{ stat('s_in','Checked in today',totals['in'],'info','check') }}
+{{ stat('s_open','Teaching now',totals['open'],'ok','activity') }}
+{{ stat('s_late','Late',totals['late'],'warn','clock') }}
+{{ stat('s_miss','Not checked in',totals['missing'],'danger','alert',True) }}
+{{ stat('s_leave','On leave today',totals['leave'],'pend','send') }}
+</div>
+<div class="grid g4" style="margin-bottom:1.2rem">
+{% for c in cards %}{% set pct = (100*c['in']/c.scheduled)|round|int if c.scheduled else 0 %}
+<div class="card hov"><div style="display:flex;justify-content:space-between"><b>{{ c.f.name_km if lang=='km' and c.f.name_km else c.f.name_en }}</b>
+ {% if c.open %}<span class="badge b-ok b-live">{{ c.open }} live</span>{% endif %}</div>
+<div style="color:var(--muted);font-size:.8rem;margin:.2rem 0 .5rem">{{ c.teachers }} teachers · {{ c.scheduled }} sessions today</div>
+<div class="bar" style="--c:{{ 'var(--danger)' if c.missing else 'var(--ok)' }}"><i style="width:{{ pct }}%"></i></div>
+<div style="font-size:.78rem;margin-top:.4rem;display:flex;gap:.6rem"><span>In {{ c['in'] }}</span><span style="color:var(--warn)">Late {{ c.late }}</span><span style="color:var(--danger)">Miss {{ c.missing }}</span><span style="color:var(--pend)">Leave {{ c.leave }}</span></div></div>
+{% endfor %}</div>
+<div class="grid g2" style="grid-template-columns:2fr 1fr;align-items:start">
+<div class="card"><h2>Today's records</h2><div class="scroll"><table class="tbl"><thead><tr><th>Teacher</th><th>Session</th><th>Class</th><th>Start</th><th>End</th><th>Status</th><th>Dist.</th></tr></thead><tbody>
+{% for x in rows %}<tr class="{{ 'flash' if x.new }}"><td><b>{{ x.t.name }}</b></td><td>{{ x.slot.label }}</td><td>{{ x.cls.name if x.cls }}</td>
+<td>{{ x.r.start_time.strftime('%H:%M') }} {% if x.r.is_late %}{{ badge('late','+'~x.r.late_minutes~'m') }}{% endif %}</td>
+<td>{{ x.r.end_time.strftime('%H:%M') if x.r.end_time else '-' }}</td><td>{{ badge(x.r.status) }}{% if x.r.missing_checkout %} {{ badge('late','no check-out') }}{% endif %}{% if x.r.flags %} <span class="badge b-warn" title="{{ x.r.flags }}">flag</span>{% endif %}</td>
+<td>{{ x.r.in_distance_m|round|int if x.r.in_distance_m is not none }} m</td></tr>
+{% else %}<tr><td colspan="7" class="empty">No check-ins yet today.</td></tr>{% endfor %}</tbody></table></div></div>
+<div class="grid">
+<div class="card"><h2 style="color:var(--danger)">{{ icon('alert') }} Not checked in</h2>
+{% for m in missing %}<div style="display:flex;justify-content:space-between;gap:.5rem;padding:.35rem 0;border-top:1px solid var(--border)"><span><b>{{ m.teacher.name }}</b><br><small style="color:var(--muted)">{{ m.slot.label }} · {{ m.class.name if m.class }}</small></span>{{ badge('missing') }}</div>
+{% else %}<div class="empty">Everyone is on time ✓</div>{% endfor %}</div>
+<div class="card"><h2 style="color:var(--pend)">{{ icon('send') }} On leave today</h2>
+{% for l in on_leave %}<div style="padding:.3rem 0;border-top:1px solid var(--border)"><b>{{ l.name }}</b> {{ badge('leave') }}</div>{% else %}<div class="empty">None</div>{% endfor %}</div>
+</div></div>

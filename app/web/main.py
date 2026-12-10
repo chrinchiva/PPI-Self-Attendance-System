@@ -1,0 +1,1035 @@
+"""PPI dashboard (server-rendered). Run: uvicorn app.web.main:app --host 127.0.0.1 --port 8000"""
+import io
+import re
+import json
+import logging
+import os
+import secrets
+import time as _time
+import urllib.request
+from contextlib import asynccontextmanager
+from datetime import datetime, date, time, timedelta
+from pathlib import Path
+from fastapi import FastAPI, Depends, Request, Form, UploadFile, File
+from fastapi.responses import RedirectResponse, Response, FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+from starlette.middleware.sessions import SessionMiddleware
+from ..config import config
+from ..db import SessionLocal, init_db
+from ..logging_setup import setup as setup_logging
+from ..models import (Faculty, Teacher, ClassGroup, Subject, Student, Campus, SessionSlot, TimetableEntry, Holiday,
+                      TeacherAttendance, AuditLog, User, StudentAttendance, SessionSurvey, LeaveRequest)
+from ..seed import seed
+from ..services import sessions as ss, settings as cfgs, studentatt as sa, leave as lv, schedule_io, backup, student_self as ssf
+from datetime import timezone
+from ..version import VERSION
+from .. import paths
+from ..services import updates as upd
+from .i18n import NAV
+from .security import hash_password, verify_password
+
+log = logging.getLogger("ppi.web")
+BASE = paths.resource("app", "web")
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+templates.env.globals["class_label"] = lambda c: f"{c.faculty.name_en} · Y{c.year} · {c.name}"
+YEARS = [1, 2, 3, 4, 5, 6]
+templates.env.globals["APP_VERSION"] = VERSION
+
+
+def _logo_file():
+    for ext in ("png", "jpg", "webp"):
+        f = paths.BRAND_DIR / f"logo.{ext}"
+        if f.exists():
+            return f
+    return None
+
+
+templates.env.globals["logo_url"] = lambda: "/brand/logo?v=%d" % (int(_logo_file().stat().st_mtime) if _logo_file() else 0)
+NAV["en"].update(sattend="Student Attendance", leave="Leave Requests", map="Map")
+NAV["km"].update(sattend="វត្តមានសិស្ស", leave="សំណើច្បាប់", map="ផែនទី")
+
+
+@asynccontextmanager
+async def lifespan(app):
+    setup_logging("web")
+    init_db()
+    with SessionLocal() as db:
+        seed(db)
+        if not db.scalar(select(User).limit(1)):
+            db.add(User(username=config.admin_user, password_hash=hash_password(config.admin_password), role="superadmin"))
+            db.commit()
+    log.info("Web started")
+    yield
+
+
+app = FastAPI(title="PPI Attendance", lifespan=lifespan)
+app.add_middleware(SessionMiddleware, secret_key=config.secret_key, max_age=60 * 60 * 8, same_site="lax")  # 8h timeout
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+@app.middleware("http")
+async def hardening(request: Request, call_next):
+    """Basic CSRF defence (cross-site POST blocked) + security headers + never crash with a raw traceback."""
+    if request.method == "POST":
+        origin = request.headers.get("origin")
+        if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+            return HTMLResponse("Blocked (cross-site request)", status_code=403)
+    try:
+        resp = await call_next(request)
+    except Exception:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return HTMLResponse("<h2>Something went wrong.</h2><p>The error was logged (data/logs/web.log). "
+                            "<a href='/'>Back to dashboard</a></p>", status_code=500)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return resp
+
+
+class LoginRequired(Exception):
+    pass
+
+
+@app.exception_handler(LoginRequired)
+async def _login_redirect(request, exc):
+    return RedirectResponse("/login", status_code=303)
+
+
+@app.exception_handler(404)
+async def _nf(request, exc):
+    return HTMLResponse("<h2>Not found</h2><a href='/'>Back to dashboard</a>", status_code=404)
+
+
+def get_db():
+    with SessionLocal() as db:
+        yield db
+
+
+def need_user(request: Request, db: Session = Depends(get_db)) -> User:
+    uid = request.session.get("uid")
+    u = db.get(User, uid) if uid else None
+    if not u or not u.active:
+        raise LoginRequired()
+    return u
+
+
+def bot_status(db: Session) -> dict:
+    """Bot writes a heartbeat every 20 s; offline if silent for > 75 s."""
+    raw = cfgs.get_text(db, "bot_heartbeat", "")
+    age = None
+    if raw:
+        try:
+            age = int((datetime.now(timezone.utc) - datetime.fromisoformat(raw)).total_seconds())
+        except ValueError:
+            age = None
+    return {"online": age is not None and age < 75, "age": age, "username": cfgs.get_text(db, "bot_username", "")}
+
+
+def alerts(db: Session) -> dict:
+    return {"teachers": db.scalar(select(func.count()).select_from(Teacher).where(Teacher.status == "pending")) or 0,
+            "leave": db.scalar(select(func.count()).select_from(LeaveRequest).where(LeaveRequest.status == "pending")) or 0}
+
+
+def render(request: Request, name: str, user: User | None = None, db: Session | None = None, **ctx):
+    lang = request.session.get("lang", "en")
+    flash_ = request.session.pop("flash", None)
+    al = alerts(db) if (db is not None and user) else {"teachers": 0, "leave": 0}
+    bs = bot_status(db) if (db is not None and user) else {"online": False, "age": None, "username": ""}
+    return templates.TemplateResponse(request, name, {"user": user, "lang": lang, "nav": NAV[lang], "flash": flash_,
+                                                      "alerts": al, "bot": bs, "weekdays": WEEKDAYS, "path": request.url.path, **ctx})
+
+
+def flash(request: Request, msg: str, error: bool = False):
+    request.session["flash"] = ("!" if error else "") + msg[:300]
+
+
+def audit(db, user, action, entity, entity_id, detail=""):
+    db.add(AuditLog(at=ss.now_local(), actor=f"web:{user.username}", action=action, entity=entity,
+                    entity_id=entity_id, detail=detail[:1000]))
+
+
+def notify_telegram(tg_id: int | None, text: str):
+    """Best-effort message via Bot API (never breaks the web request)."""
+    if not tg_id or not config.bot_token or "REPLACE_ME" in config.bot_token:
+        return
+    try:
+        data = json.dumps({"chat_id": tg_id, "text": text}).encode()
+        req = urllib.request.Request(f"https://api.telegram.org/bot{config.bot_token}/sendMessage", data=data,
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception as e:
+        log.info("telegram notify failed: %s", e)
+
+
+def go(url: str):
+    return RedirectResponse(url, status_code=303)
+
+
+def xlsx(data: bytes, name: str) -> Response:
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------------- auth (with brute-force lock) ----------------
+_fails: dict[str, list[float]] = {}
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/status")
+def api_status(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if upd.due(db):
+        upd.background_check(SessionLocal)
+    c = upd.cached(db)
+    return {"bot": bot_status(db), "alerts": alerts(db),
+            "update": {"newer": bool(c.get("newer")), "latest": c.get("latest", "")}}
+
+
+@app.get("/login")
+def login_page(request: Request):
+    return render(request, "login.html")
+
+
+@app.post("/login")
+def login(request: Request, username: str = Form(), password: str = Form(), db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else "?"
+    recent = [t for t in _fails.get(ip, []) if _time.time() - t < 300]
+    if len(recent) >= 5:
+        flash(request, "Too many attempts. Wait 5 minutes.", True)
+        return go("/login")
+    u = db.scalar(select(User).where(User.username == username))
+    if u and u.active and verify_password(password, u.password_hash):
+        _fails.pop(ip, None)
+        request.session["uid"] = u.id
+        return go("/")
+    _fails[ip] = recent + [_time.time()]
+    flash(request, "Wrong username or password", True)
+    return go("/login")
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return go("/login")
+
+
+@app.get("/lang/{code}")
+def set_lang(request: Request, code: str):
+    request.session["lang"] = "km" if code == "km" else "en"
+    return go(request.headers.get("referer") or "/")
+
+
+@app.post("/password")
+def change_password(request: Request, old: str = Form(), new: str = Form(),
+                    user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if not verify_password(old, user.password_hash) or len(new) < 8:
+        flash(request, "Wrong current password, or new password shorter than 8 characters", True)
+    else:
+        user.password_hash = hash_password(new)
+        audit(db, user, "change_password", "user", user.id)
+        db.commit()
+        flash(request, "Password changed")
+    return go("/settings#security")
+
+
+# ---------------- dashboard ----------------
+def dashboard_data(db: Session) -> dict:
+    now = ss.now_local()
+    today = now.date()
+    rules = cfgs.get_rules(db)
+    slots = {s.id: s for s in db.scalars(select(SessionSlot))}
+    teachers = {t.id: t for t in db.scalars(select(Teacher))}
+    classes = {c.id: c for c in db.scalars(select(ClassGroup))}
+    recs = list(db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == today).order_by(TeacherAttendance.start_time.desc())))
+    have = {(r.teacher_id, r.slot_id) for r in recs}
+    sched = list(db.scalars(select(TimetableEntry).where(TimetableEntry.weekday == today.weekday())))
+    holiday = ss.is_holiday(db, today)
+    on_leave_ids = lv.on_leave_ids(db, today)
+    missing = []
+    for e in sched:
+        s = slots[e.slot_id]
+        st, en = ss.slot_bounds(s, today)
+        if holiday or e.teacher_id in on_leave_ids or (e.teacher_id, e.slot_id) in have:
+            continue
+        if st + timedelta(minutes=rules.late_after_min) <= now < en + timedelta(minutes=60):
+            missing.append({"teacher": teachers[e.teacher_id], "slot": s, "class": classes.get(e.class_id)})
+    cards = []
+    for f in db.scalars(select(Faculty).order_by(Faculty.id)):
+        ids = {t.id for t in teachers.values() if t.faculty_id == f.id}
+        fr = [r for r in recs if r.teacher_id in ids]
+        cards.append({"f": f, "teachers": len(ids), "scheduled": sum(1 for e in sched if e.teacher_id in ids),
+                      "in": len(fr), "open": sum(1 for r in fr if r.status == "open"), "late": sum(1 for r in fr if r.is_late),
+                      "missing": sum(1 for m in missing if m["teacher"].id in ids), "leave": len(ids & on_leave_ids)})
+    rows = [{"r": r, "t": teachers[r.teacher_id], "slot": slots[r.slot_id], "cls": classes.get(r.class_id),
+             "new": (now - r.start_time) < timedelta(minutes=2)} for r in recs]
+    return dict(now=now, cards=cards, rows=rows, missing=missing, holiday=holiday, bot=bot_status(db),
+                on_leave=[teachers[i] for i in on_leave_ids if i in teachers],
+                totals={"in": len(recs), "open": sum(r.status == "open" for r in recs), "late": sum(r.is_late for r in recs),
+                        "missing": len(missing), "leave": len(on_leave_ids)})
+
+
+@app.get("/")
+def dashboard(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = dashboard_data(db)
+    d["pending"] = alerts(db)["teachers"]
+    return render(request, "dashboard.html", user, db, **d)
+
+
+@app.get("/live/dashboard")
+def dashboard_live(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return render(request, "_live.html", user, db, **dashboard_data(db))
+
+
+# ---------------- teachers ----------------
+def bot_username(db) -> str:
+    return cfgs.get_text(db, "bot_username", "")
+
+
+@app.get("/teachers")
+def teachers(request: Request, faculty: int = 0, status: str = "", user: User = Depends(need_user),
+             db: Session = Depends(get_db)):
+    q = select(Teacher).order_by(Teacher.teacher_code)
+    if faculty:
+        q = q.where(Teacher.faculty_id == faculty)
+    if status:
+        q = q.where(Teacher.status == status)
+    return render(request, "teachers.html", user, db, rows=db.scalars(q).all(), faculties=db.scalars(select(Faculty)).all(),
+                  f=faculty, st=status, bot_username=bot_username(db))
+
+
+@app.get("/teachers/invites.xlsx")
+def invites_xlsx(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    """Preset teachers join by tapping their personal link; the link is single-use."""
+    from openpyxl import Workbook
+    bu = bot_username(db)
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["teacher_code", "name", "faculty", "telegram_invite_link"])
+    for t in db.scalars(select(Teacher).where(Teacher.telegram_id.is_(None)).order_by(Teacher.teacher_code)):
+        if not t.invite_token:
+            t.invite_token = secrets.token_urlsafe(9)
+        ws.append([t.teacher_code, t.name, t.faculty.name_en, f"https://t.me/{bu}?start={t.invite_token}" if bu else "(start the bot once)"])
+    db.commit()
+    for col, w in zip("ABCD", (14, 28, 22, 60)):
+        ws.column_dimensions[col].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    return xlsx(buf.getvalue(), "teacher_invite_links.xlsx")
+
+
+@app.post("/teachers/add")
+def teacher_add(request: Request, teacher_code: str = Form(), name: str = Form(), faculty_id: int = Form(),
+                phone: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    code = teacher_code.strip()
+    if not code or db.scalar(select(Teacher).where(Teacher.teacher_code == code)):
+        flash(request, "Teacher ID is empty or already exists", True)
+    else:
+        t = Teacher(teacher_code=code, name=name.strip(), faculty_id=faculty_id, phone=phone or None,
+                    invite_token=secrets.token_urlsafe(9))
+        db.add(t)
+        db.flush()
+        audit(db, user, "create", "teacher", t.id, t.name)
+        db.commit()
+        flash(request, "Teacher added - copy the invite link from the list")
+    return go("/teachers")
+
+
+@app.get("/teachers/{tid}")
+def teacher_edit_page(request: Request, tid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    t = db.get(Teacher, tid)
+    if not t:
+        return go("/teachers")
+    return render(request, "teacher_edit.html", user, db, t=t, faculties=db.scalars(select(Faculty)).all())
+
+
+@app.post("/teachers/{tid}")
+def teacher_edit(request: Request, tid: int, name: str = Form(), faculty_id: int = Form(), phone: str = Form(""),
+                 role: str = Form("teacher"), lang: str = Form("km"), user: User = Depends(need_user),
+                 db: Session = Depends(get_db)):
+    t = db.get(Teacher, tid)
+    t.name, t.faculty_id, t.phone, t.lang = name, faculty_id, phone or None, ("en" if lang == "en" else "km")
+    t.role = role if role in ("teacher", "head", "admin") else "teacher"
+    audit(db, user, "update", "teacher", tid, f"{name} role={t.role}")
+    db.commit()
+    flash(request, "Saved")
+    return go("/teachers")
+
+
+@app.post("/teachers/{tid}/status")
+def teacher_status(request: Request, tid: int, action: str = Form(), user: User = Depends(need_user),
+                   db: Session = Depends(get_db)):
+    t = db.get(Teacher, tid)
+    if action == "approve":
+        t.status = "approved"
+        notify_telegram(t.telegram_id, "✅ Your account is approved. Send /start. / គណនីរបស់អ្នកត្រូវបានអនុម័ត។ សូមផ្ញើ /start")
+    elif action == "block":
+        t.status = "blocked"
+    elif action == "unlink":  # allow re-registration on a new Telegram account
+        t.telegram_id, t.status, t.invite_token = None, "unlinked", secrets.token_urlsafe(9)
+    elif action == "invite":
+        t.invite_token = secrets.token_urlsafe(9)
+    audit(db, user, action, "teacher", tid, t.name)
+    db.commit()
+    flash(request, f"{t.name}: {action} done")
+    return go(request.headers.get("referer") or "/teachers")
+
+
+# ---------------- classes & students ----------------
+@app.get("/classes")
+def classes_page(request: Request, faculty: int = 0, year: int = 0, shift: str = "", user: User = Depends(need_user),
+                 db: Session = Depends(get_db)):
+    counts = dict(db.execute(select(Student.class_id, func.count()).group_by(Student.class_id)).all())
+    q = select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)
+    if faculty:
+        q = q.where(ClassGroup.faculty_id == faculty)
+    if year:
+        q = q.where(ClassGroup.year == year)
+    if shift:
+        q = q.where(ClassGroup.shift == shift)
+    rows = [{"c": c, "n": counts.get(c.id, 0)} for c in db.scalars(q)]
+    return render(request, "classes.html", user, db, rows=rows, faculties=db.scalars(select(Faculty)).all(),
+                  years=YEARS, f=faculty, y=year, sh=shift)
+
+
+@app.post("/classes/add")
+def class_add(request: Request, name: str = Form(), faculty_id: int = Form(), year: int = Form(1),
+              shift: str = Form("morning"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    c = ClassGroup(name=name.strip(), faculty_id=faculty_id, year=max(1, min(year, 6)), shift=shift)
+    db.add(c)
+    db.flush()
+    audit(db, user, "create", "class", c.id, f"{name} year {c.year}")
+    db.commit()
+    return go(f"/classes?faculty={faculty_id}&year={c.year}")
+
+
+@app.post("/classes/{cid}/update")
+def class_update(request: Request, cid: int, name: str = Form(), year: int = Form(), shift: str = Form(),
+                 user: User = Depends(need_user), db: Session = Depends(get_db)):
+    c = db.get(ClassGroup, cid)
+    c.name, c.year, c.shift = name.strip(), max(1, min(year, 6)), shift
+    audit(db, user, "update", "class", cid, f"{name} year {c.year}")
+    db.commit()
+    flash(request, "Class saved")
+    return go(f"/classes/{cid}")
+
+
+@app.get("/classes/{cid}")
+def class_detail(request: Request, cid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    c = db.get(ClassGroup, cid)
+    if not c:
+        return go("/classes")
+    st = db.scalars(select(Student).where(Student.class_id == cid).order_by(Student.student_code)).all()
+    return render(request, "class_detail.html", user, db, c=c, students=st, pct=sa.student_percentages(db, cid),
+                  years=YEARS, bot_username=bot_username(db))
+
+
+def _qr_svg(url: str, scale: int = 5) -> str:
+    import segno
+    return segno.make(url, error="m").svg_inline(scale=scale, border=2, dark="#0f172a")
+
+
+@app.get("/classes/{cid}/qr")
+def class_qr_cards(request: Request, cid: int, linked: int = 0, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    """Printable A4 sheet of student QR cards. Scanning opens the bot and links the student's Telegram."""
+    c = db.get(ClassGroup, cid)
+    bu = bot_username(db)
+    cards = []
+    for st in db.scalars(select(Student).where(Student.class_id == cid).order_by(Student.student_code)):
+        if st.telegram_id and not linked:
+            continue
+        if not st.invite_token and not st.telegram_id:
+            st.invite_token = ssf.new_token()
+        url = ssf.qr_url(bu, st)
+        cards.append({"s": st, "svg": _qr_svg(url) if url else None})
+    db.commit()
+    return render(request, "qr_cards.html", user, db, c=c, cards=cards, bu=bu, linked=linked)
+
+
+@app.get("/students/{sid}/qr.svg")
+def student_qr_svg(sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    url = ssf.qr_url(bot_username(db), st) if st else None
+    if not url:
+        return HTMLResponse("No QR (student already linked, or bot has not started yet)", status_code=404)
+    import segno, io as _io
+    buf = _io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=8, border=2)
+    return Response(buf.getvalue(), media_type="image/svg+xml")
+
+
+@app.post("/students/{sid}/qr/reset")
+def student_qr_reset(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    ssf.reset_qr(db, st)
+    audit(db, user, "reset_qr", "student", sid, st.name)
+    db.commit()
+    flash(request, f"{st.name}: Telegram unlinked, new QR ready")
+    return go(f"/classes/{st.class_id}")
+
+
+@app.post("/classes/{cid}/students/add")
+def student_add(request: Request, cid: int, student_code: str = Form(), name: str = Form(), phone: str = Form(""),
+                user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if not student_code.strip() or db.scalar(select(Student).where(Student.student_code == student_code.strip())):
+        flash(request, "Student ID empty or already exists", True)
+    else:
+        db.add(Student(student_code=student_code.strip(), name=name.strip(), class_id=cid, phone=phone or None,
+                       invite_token=ssf.new_token()))
+        db.commit()
+    return go(f"/classes/{cid}")
+
+
+@app.post("/classes/{cid}/students/import")
+async def student_import(request: Request, cid: int, file: UploadFile = File(), user: User = Depends(need_user),
+                         db: Session = Depends(get_db)):
+    """Excel (.xlsx) with columns: student_code, name, [phone]. First row = header."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(await file.read()), read_only=True)
+    except Exception:
+        flash(request, "Could not read this file. Use an .xlsx Excel file.", True)
+        return go(f"/classes/{cid}")
+    added = skipped = 0
+    for i, row in enumerate(wb.active.iter_rows(values_only=True)):
+        if i == 0 or not row or not row[0] or not row[1]:
+            continue
+        code = str(row[0]).strip()
+        if db.scalar(select(Student).where(Student.student_code == code)):
+            skipped += 1
+            continue
+        db.add(Student(student_code=code, name=str(row[1]).strip(), class_id=cid, invite_token=ssf.new_token(),
+                       phone=str(row[2]) if len(row) > 2 and row[2] else None))
+        added += 1
+    audit(db, user, "import", "student", None, f"class={cid} added={added} skipped={skipped}")
+    db.commit()
+    flash(request, f"Imported {added} students, skipped {skipped} duplicates")
+    return go(f"/classes/{cid}")
+
+
+@app.post("/students/{sid}/delete")
+def student_delete(sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    s = db.get(Student, sid)
+    cid = s.class_id
+    audit(db, user, "delete", "student", sid, s.name)
+    for m in db.scalars(select(StudentAttendance).where(StudentAttendance.student_id == sid)):
+        db.delete(m)
+    db.delete(s)
+    db.commit()
+    return go(f"/classes/{cid}")
+
+
+# ---------------- subjects ----------------
+@app.get("/subjects")
+def subjects_page(request: Request, faculty: int = 0, year: int = -1, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    q = select(Subject).order_by(Subject.faculty_id, Subject.year, Subject.name)
+    if faculty:
+        q = q.where(Subject.faculty_id == faculty)
+    if year >= 0:
+        q = q.where(Subject.year == year)
+    return render(request, "subjects.html", user, db, rows=db.scalars(q).all(), faculties=db.scalars(select(Faculty)).all(),
+                  years=YEARS, f=faculty, y=year)
+
+
+@app.post("/subjects/add")
+def subject_add(request: Request, name: str = Form(), faculty_id: int = Form(), year: int = Form(0),
+                user: User = Depends(need_user), db: Session = Depends(get_db)):
+    year = max(0, min(year, 6))
+    if db.scalar(select(Subject).where(Subject.faculty_id == faculty_id, Subject.year == year, func.lower(Subject.name) == name.strip().lower())):
+        flash(request, "This subject already exists for that faculty and year", True)
+    else:
+        db.add(Subject(name=name.strip(), faculty_id=faculty_id, year=year))
+        db.commit()
+    return go(f"/subjects?faculty={faculty_id}")
+
+
+@app.post("/subjects/{sid}/update")
+def subject_update(request: Request, sid: int, name: str = Form(), year: int = Form(0), user: User = Depends(need_user),
+                   db: Session = Depends(get_db)):
+    sj = db.get(Subject, sid)
+    sj.name, sj.year = name.strip(), max(0, min(year, 6))
+    audit(db, user, "update", "subject", sid, f"{sj.name} year {sj.year}")
+    db.commit()
+    return go(request.headers.get("referer") or "/subjects")
+
+
+@app.post("/subjects/{sid}/delete")
+def subject_delete(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if db.scalar(select(TimetableEntry).where(TimetableEntry.subject_id == sid)) or \
+            db.scalar(select(TeacherAttendance).where(TeacherAttendance.subject_id == sid)):
+        flash(request, "Subject is used in timetable/attendance; cannot delete", True)
+    else:
+        db.delete(db.get(Subject, sid))
+        db.commit()
+    return go("/subjects")
+
+
+# ---------------- timetable (+ Excel in/out) ----------------
+def find_conflicts(db, weekday, slot_id, class_id, teacher_id, room):
+    out = []
+    base = select(TimetableEntry).where(TimetableEntry.weekday == weekday, TimetableEntry.slot_id == slot_id)
+    if db.scalar(base.where(TimetableEntry.teacher_id == teacher_id)):
+        out.append("teacher already teaching in this slot")
+    if db.scalar(base.where(TimetableEntry.class_id == class_id)):
+        out.append("class already has a session in this slot")
+    if room and db.scalar(base.where(TimetableEntry.room == room)):
+        out.append(f"room {room} is already used in this slot")
+    return out
+
+
+@app.get("/timetable")
+def timetable_page(request: Request, class_id: int = 0, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    classes = db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)).all()
+    class_id = class_id or (classes[0].id if classes else 0)
+    slots = db.scalars(select(SessionSlot).order_by(SessionSlot.start)).all()
+    T = {t.id: t for t in db.scalars(select(Teacher))}
+    S = {s.id: s for s in db.scalars(select(Subject))}
+    grid = {}
+    for e in db.scalars(select(TimetableEntry).where(TimetableEntry.class_id == class_id)):
+        grid.setdefault((e.weekday, e.slot_id), []).append({"e": e, "t": T.get(e.teacher_id), "s": S.get(e.subject_id)})
+    cls = db.get(ClassGroup, class_id)
+    return render(request, "timetable.html", user, db, classes=classes, class_id=class_id, slots=slots, grid=grid,
+                  teachers=[t for t in T.values() if cls and t.faculty_id == cls.faculty_id],
+                  subjects=[s for s in S.values() if cls and s.faculty_id == cls.faculty_id and s.year in (0, cls.year)])
+
+
+@app.get("/timetable/template.xlsx")
+def tt_template(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return xlsx(schedule_io.build_workbook(db, False), "teaching_schedule_template.xlsx")
+
+
+@app.get("/timetable/export.xlsx")
+def tt_export(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return xlsx(schedule_io.build_workbook(db, True), "teaching_schedule.xlsx")
+
+
+@app.post("/timetable/import")
+async def tt_import(request: Request, file: UploadFile = File(), replace: str = Form(""),
+                    user: User = Depends(need_user), db: Session = Depends(get_db)):
+    try:
+        res = schedule_io.import_workbook(db, await file.read(), replace=bool(replace))
+    except Exception as e:
+        log.exception("schedule import failed")
+        res = {"ok": False, "errors": [f"Could not read the file: {e}"], "added": 0}
+    audit(db, user, "import", "timetable", None, f"ok={res['ok']} added={res.get('added')} replace={bool(replace)}")
+    db.commit()
+    return render(request, "import_result.html", user, db, res=res)
+
+
+@app.post("/timetable/add")
+def timetable_add(request: Request, class_id: int = Form(), weekday: int = Form(), slot_id: int = Form(),
+                  subject_id: int = Form(), teacher_id: int = Form(), room: str = Form(""),
+                  user: User = Depends(need_user), db: Session = Depends(get_db)):
+    room = room.strip() or None
+    conf = find_conflicts(db, weekday, slot_id, class_id, teacher_id, room)
+    if conf:
+        flash(request, "Conflict: " + "; ".join(conf), True)
+    else:
+        e = TimetableEntry(weekday=weekday, slot_id=slot_id, class_id=class_id, subject_id=subject_id,
+                           teacher_id=teacher_id, room=room)
+        db.add(e)
+        db.flush()
+        audit(db, user, "create", "timetable", e.id, f"wd={weekday} slot={slot_id} class={class_id}")
+        db.commit()
+    return go(f"/timetable?class_id={class_id}")
+
+
+@app.post("/timetable/{eid}/delete")
+def timetable_delete(eid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    e = db.get(TimetableEntry, eid)
+    cid = e.class_id
+    audit(db, user, "delete", "timetable", eid)
+    db.delete(e)
+    db.commit()
+    return go(f"/timetable?class_id={cid}")
+
+
+# ---------------- teacher attendance ----------------
+def _dt(s: str) -> datetime | None:
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M") if s else None
+
+
+def _recalc(db, r: TeacherAttendance):
+    rules = cfgs.get_rules(db)
+    slot = db.get(SessionSlot, r.slot_id)
+    st, en = ss.slot_bounds(slot, r.day)
+    r.is_late, r.late_minutes = ss.calc_late(st, r.start_time, rules.late_after_min)
+    if not r.is_late:
+        r.late_minutes = 0
+    if r.end_time:
+        r.duration_min = ss.calc_duration_min(r.start_time, r.end_time)
+        r.early_end = ss.calc_early_end(en, r.end_time, rules.early_end_min)
+        r.status = r.status if r.status == "auto_closed" else "closed"
+    else:
+        r.duration_min, r.status = None, "open"
+
+
+def _att_rows(db, d: date, faculty: int, teacher: int):
+    q = select(TeacherAttendance).where(TeacherAttendance.day == d).order_by(TeacherAttendance.start_time)
+    if teacher:
+        q = q.where(TeacherAttendance.teacher_id == teacher)
+    T = {t.id: t for t in db.scalars(select(Teacher))}
+    slots = {s.id: s for s in db.scalars(select(SessionSlot))}
+    C = {c.id: c for c in db.scalars(select(ClassGroup))}
+    S = {s.id: s for s in db.scalars(select(Subject))}
+    rows = [{"r": r, "t": T[r.teacher_id], "slot": slots[r.slot_id], "c": C.get(r.class_id), "s": S.get(r.subject_id)}
+            for r in db.scalars(q) if not faculty or T[r.teacher_id].faculty_id == faculty]
+    return rows, T, slots, C, S
+
+
+@app.get("/attendance")
+def attendance_page(request: Request, day: str = "", faculty: int = 0, teacher: int = 0,
+                    user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = date.fromisoformat(day) if day else ss.now_local().date()
+    rows, T, slots, C, S = _att_rows(db, d, faculty, teacher)
+    return render(request, "attendance.html", user, db, rows=rows, day=d, f=faculty, tid=teacher,
+                  faculties=db.scalars(select(Faculty)).all(), teachers=list(T.values()), slots=list(slots.values()),
+                  classes=list(C.values()), subjects=list(S.values()))
+
+
+@app.get("/attendance/export.xlsx")
+def attendance_export(day: str = "", faculty: int = 0, teacher: int = 0, user: User = Depends(need_user),
+                      db: Session = Depends(get_db)):
+    from openpyxl import Workbook
+    d = date.fromisoformat(day) if day else ss.now_local().date()
+    rows = _att_rows(db, d, faculty, teacher)[0]
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Date", "Teacher ID", "Teacher", "Faculty", "Session", "Class", "Subject", "Start", "End", "Minutes", "Late(min)", "Status", "Flags"])
+    for x in rows:
+        r = x["r"]
+        ws.append([str(r.day), x["t"].teacher_code, x["t"].name, x["t"].faculty.name_en, x["slot"].label, x["c"].name if x["c"] else "",
+                   x["s"].name if x["s"] else "", f"{r.start_time:%H:%M}", f"{r.end_time:%H:%M}" if r.end_time else "",
+                   r.duration_min, r.late_minutes, r.status, r.flags])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return xlsx(buf.getvalue(), f"teacher_attendance_{d}.xlsx")
+
+
+@app.get("/attendance/{rid}")
+def attendance_edit_page(request: Request, rid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    r = db.get(TeacherAttendance, rid)
+    if not r:
+        return go("/attendance")
+    logs = db.scalars(select(AuditLog).where(AuditLog.entity == "teacher_attendance", AuditLog.entity_id == rid)
+                      .order_by(AuditLog.id.desc())).all()
+    return render(request, "attendance_edit.html", user, db, r=r, t=db.get(Teacher, r.teacher_id),
+                  slot=db.get(SessionSlot, r.slot_id), logs=logs)
+
+
+@app.post("/attendance/{rid}")
+def attendance_edit(request: Request, rid: int, start_time: str = Form(), end_time: str = Form(""),
+                    flags: str = Form(""), note: str = Form(""), reason: str = Form(),
+                    user: User = Depends(need_user), db: Session = Depends(get_db)):
+    r = db.get(TeacherAttendance, rid)
+    if not reason.strip():
+        flash(request, "A reason is required for manual corrections", True)
+        return go(f"/attendance/{rid}")
+    fmt = lambda x: f"start={x.start_time:%H:%M} end={x.end_time:%H:%M}" if x.end_time else f"start={x.start_time:%H:%M} end=-"
+    before = fmt(r)
+    try:
+        r.start_time, r.end_time = _dt(start_time), _dt(end_time)
+    except ValueError:
+        flash(request, "Invalid date/time", True)
+        return go(f"/attendance/{rid}")
+    if r.end_time and r.end_time < r.start_time:
+        db.rollback()
+        flash(request, "End time is before start time", True)
+        return go(f"/attendance/{rid}")
+    r.flags, r.note = flags, note or None
+    r.missing_checkout = False if r.end_time else r.missing_checkout
+    _recalc(db, r)
+    audit(db, user, "edit", "teacher_attendance", rid, f"{before} -> {fmt(r)}; reason: {reason}")
+    db.commit()
+    flash(request, "Attendance updated and logged")
+    return go(f"/attendance?day={r.day}")
+
+
+@app.post("/attendance/add/manual")
+def attendance_add(request: Request, teacher_id: int = Form(), day: str = Form(), slot_id: int = Form(),
+                   class_id: int = Form(), subject_id: int = Form(), start_time: str = Form(),
+                   end_time: str = Form(""), reason: str = Form(), user: User = Depends(need_user),
+                   db: Session = Depends(get_db)):
+    d = date.fromisoformat(day)
+    if db.scalar(select(TeacherAttendance).where(TeacherAttendance.teacher_id == teacher_id,
+                                                 TeacherAttendance.day == d, TeacherAttendance.slot_id == slot_id)):
+        flash(request, "A record already exists for this teacher/day/session; edit it instead", True)
+        return go(f"/attendance?day={d}")
+    r = TeacherAttendance(teacher_id=teacher_id, day=d, slot_id=slot_id, class_id=class_id, subject_id=subject_id,
+                          start_time=_dt(start_time), end_time=_dt(end_time), method="manual", status="open",
+                          flags="manual", note=reason)
+    db.add(r)
+    db.flush()
+    _recalc(db, r)
+    audit(db, user, "manual_add", "teacher_attendance", r.id, f"reason: {reason}")
+    db.commit()
+    flash(request, "Manual record added")
+    return go(f"/attendance?day={d}")
+
+
+# ---------------- student attendance (admin view/edit) ----------------
+@app.get("/student-attendance")
+def sattend(request: Request, day: str = "", class_id: int = 0, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = date.fromisoformat(day) if day else ss.now_local().date()
+    q = select(TeacherAttendance).where(TeacherAttendance.day == d).order_by(TeacherAttendance.start_time)
+    if class_id:
+        q = q.where(TeacherAttendance.class_id == class_id)
+    T = {t.id: t for t in db.scalars(select(Teacher))}
+    slots = {s.id: s for s in db.scalars(select(SessionSlot))}
+    C = {c.id: c for c in db.scalars(select(ClassGroup))}
+    rows = []
+    for r in db.scalars(q):
+        rows.append({"r": r, "t": T[r.teacher_id], "slot": slots[r.slot_id], "c": C[r.class_id], "s": sa.summary(db, r.id),
+                     "sv": db.scalar(select(SessionSurvey).where(SessionSurvey.ta_id == r.id))})
+    return render(request, "students_att.html", user, db, rows=rows, day=d, class_id=class_id, classes=list(C.values()))
+
+
+@app.get("/student-attendance/{rid}")
+def sattend_detail(request: Request, rid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    r = db.get(TeacherAttendance, rid)
+    if not r:
+        return go("/student-attendance")
+    marks = sa.open_marks(db, r, f"admin:{user.username}")
+    S = {s.id: s for s in db.scalars(select(Student).where(Student.class_id == r.class_id))}
+    return render(request, "students_att_detail.html", user, db, c=db.get(ClassGroup, r.class_id), slot=db.get(SessionSlot, r.slot_id),
+                  t=db.get(Teacher, r.teacher_id), day=r.day, rows=[(m, S[m.student_id]) for m in marks if m.student_id in S], statuses=sa.STATUSES,
+                  sv=db.scalar(select(SessionSurvey).where(SessionSurvey.ta_id == rid)))
+
+
+@app.post("/student-attendance/{rid}")
+async def sattend_save(request: Request, rid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = await request.form()
+    changed = 0
+    for m in db.scalars(select(StudentAttendance).where(StudentAttendance.ta_id == rid)):
+        new = form.get(f"st_{m.student_id}")
+        note = (form.get(f"note_{m.student_id}") or "").strip() or None
+        if new in sa.STATUSES and (new != m.status or note != m.note):
+            sa.set_status(db, None, rid, m.student_id, new, by=f"admin:{user.username}", note=note)
+            changed += 1
+    audit(db, user, "edit", "student_attendance", rid, f"{changed} students changed")
+    db.commit()
+    flash(request, f"Saved ({changed} changed)")
+    return go(f"/student-attendance/{rid}")
+
+
+# ---------------- leave ----------------
+@app.get("/leave")
+def leave_page(request: Request, status: str = "pending", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    q = select(LeaveRequest).order_by(LeaveRequest.id.desc()).limit(300)
+    if status != "all":
+        q = q.where(LeaveRequest.status == status)
+    T = {t.id: t for t in db.scalars(select(Teacher))}
+    return render(request, "leave.html", user, db, rows=[{"l": l, "t": T[l.teacher_id]} for l in db.scalars(q)], st=status)
+
+
+@app.post("/leave/{lid}/decide")
+def leave_decide(request: Request, lid: int, decision: str = Form(), comment: str = Form(""),
+                 user: User = Depends(need_user), db: Session = Depends(get_db)):
+    l = db.get(LeaveRequest, lid)
+    try:
+        lv.decide(db, l, decision == "approve", f"web:{user.username}", comment or None)
+    except ValueError:
+        flash(request, "Already decided", True)
+        return go("/leave")
+    t = db.get(Teacher, l.teacher_id)
+    audit(db, user, decision, "leave", lid, f"{t.name} {l.date_from}->{l.date_to}")
+    db.commit()
+    mark = "✅ Approved / អនុម័ត" if l.status == "approved" else "❌ Rejected / បដិសេធ"
+    notify_telegram(t.telegram_id, f"📝 {l.date_from:%d %b}→{l.date_to:%d %b}: {mark}" + (f"\n{comment}" if comment else ""))
+    flash(request, f"Leave {l.status}")
+    return go("/leave")
+
+
+# ---------------- map ----------------
+@app.get("/map")
+def map_page(request: Request, day: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = date.fromisoformat(day) if day else ss.now_local().date()
+    T = {t.id: t for t in db.scalars(select(Teacher))}
+    pts = [{"lat": r.in_lat, "lng": r.in_lng, "name": T[r.teacher_id].name, "t": f"{r.start_time:%H:%M}", "d": round(r.in_distance_m or 0),
+            "late": r.is_late, "flag": r.flags} for r in db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == d))
+           if r.in_lat is not None]
+    camps = [{"name": c.name, "lat": c.lat, "lng": c.lng, "radius": c.radius_m} for c in db.scalars(select(Campus).where(Campus.active == True))]  # noqa: E712
+    return render(request, "map.html", user, db, day=d, points=pts, campuses=camps)
+
+
+# ---------------- settings ----------------
+@app.get("/settings")
+def settings_page(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    camps = db.scalars(select(Campus).order_by(Campus.id)).all()
+    return render(request, "settings.html", user, db, campuses=camps, labels=cfgs.LABELS, rules=cfgs.get_all(db),
+                  campuses_json=[{"id": c.id, "name": c.name, "lat": c.lat, "lng": c.lng, "radius_m": c.radius_m, "active": c.active} for c in camps],
+                  slots=db.scalars(select(SessionSlot).order_by(SessionSlot.start)).all(),
+                  holidays=db.scalars(select(Holiday).order_by(Holiday.day)).all(), backups=backup.list_backups(),
+                  repo=upd.get_repo(db), auto_upd=cfgs.get_text(db, "update_auto", "1") == "1", upd_cache=upd.cached(db),
+                  token_set=bool(config.bot_token), data_dir=str(paths.DATA_DIR), frozen=paths.FROZEN,
+                  custom_logo=_logo_file() is not None)
+
+
+@app.post("/settings/rules")
+async def rules_save(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = await request.form()
+    for k in cfgs.DEFAULTS:
+        try:
+            v = int(float(form.get(k, cfgs.DEFAULTS[k])))
+        except ValueError:
+            continue
+        v = max(0, min(v, 1 if k in ("auto_approve_invited", "notify_head", "reminders_enabled") else 10000))
+        cfgs.set_value(db, k, v)
+    audit(db, user, "update", "settings", None, "rules")
+    db.commit()
+    flash(request, "Rules saved")
+    return go("/settings#rules")
+
+
+@app.post("/settings/campus/save")
+def campus_save(request: Request, campus_id: str = Form(), name: str = Form(), lat: float = Form(), lng: float = Form(),
+                radius_m: float = Form(), active: str = Form("1"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180) or not (20 <= radius_m <= 2000):
+        flash(request, "Invalid coordinates or radius (20-2000 m)", True)
+        return go("/settings#campus")
+    c = Campus(name=name, lat=lat, lng=lng, radius_m=radius_m) if campus_id == "new" else db.get(Campus, int(campus_id))
+    if campus_id == "new":
+        db.add(c)
+    c.name, c.lat, c.lng, c.radius_m, c.active = name, lat, lng, radius_m, active == "1"
+    db.flush()
+    audit(db, user, "update", "campus", c.id, f"{lat},{lng} r={radius_m}")
+    db.commit()
+    flash(request, "Campus saved - check-ins now use this location")
+    return go("/settings#campus")
+
+
+@app.post("/settings/slot/{sid}")
+def slot_edit(request: Request, sid: int, start: str = Form(), end: str = Form(), user: User = Depends(need_user),
+              db: Session = Depends(get_db)):
+    s = db.get(SessionSlot, sid)
+    a, b = time.fromisoformat(start), time.fromisoformat(end)
+    if b <= a:
+        flash(request, "End must be after start", True)
+        return go("/settings#sessions")
+    s.start, s.end = a, b
+    audit(db, user, "update", "session_slot", sid, f"{start}-{end}")
+    db.commit()
+    flash(request, "Session time saved")
+    return go("/settings#sessions")
+
+
+@app.post("/settings/holiday/add")
+def holiday_add(request: Request, day: str = Form(), name: str = Form(""), user: User = Depends(need_user),
+                db: Session = Depends(get_db)):
+    d = date.fromisoformat(day)
+    if not db.scalar(select(Holiday).where(Holiday.day == d)):
+        db.add(Holiday(day=d, name=name))
+        db.commit()
+    return go("/settings#holidays")
+
+
+@app.post("/settings/holiday/{hid}/delete")
+def holiday_delete(hid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    db.delete(db.get(Holiday, hid))
+    db.commit()
+    return go("/settings#holidays")
+
+
+@app.post("/settings/backup/now")
+def backup_now(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    out = backup.backup_now()
+    audit(db, user, "backup", "system", None, out or "failed")
+    db.commit()
+    flash(request, f"Backup created: {os.path.basename(out)}" if out else "Backup only works with the SQLite database", not out)
+    return go("/settings#backup")
+
+
+@app.get("/backups/{name}")
+def backup_download(name: str, user: User = Depends(need_user)):
+    if name not in [b[0] for b in backup.list_backups()]:  # whitelist: no path traversal
+        return HTMLResponse("Not found", status_code=404)
+    return FileResponse(os.path.join(backup.BACKUP_DIR, name), filename=name)
+
+
+@app.get("/audit")
+def audit_page(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return render(request, "audit.html", user, db, rows=db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(300)).all())
+
+
+# ---------------- branding, about & updates ----------------
+@app.get("/brand/logo")
+def brand_logo():
+    f = _logo_file()
+    if f:
+        return Response(f.read_bytes(), media_type={"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[f.suffix[1:]],
+                        headers={"Cache-Control": "no-cache"})
+    return Response((paths.resource("app", "web", "static", "logo.svg")).read_bytes(), media_type="image/svg+xml")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return Response(paths.resource("app", "web", "static", "favicon.ico").read_bytes(), media_type="image/x-icon")
+
+
+@app.post("/settings/logo")
+async def logo_upload(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = await request.form()
+    up = form.get("file")
+    data = await up.read() if up is not None and hasattr(up, "read") else b""
+    ext = "png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "jpg" if data[:3] == b"\xff\xd8\xff" else \
+        "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else ""
+    if not ext or len(data) > 1_500_000:
+        flash(request, "Logo must be a PNG, JPG or WEBP image under 1.5 MB", True)
+        return go("/settings#look")
+    paths.BRAND_DIR.mkdir(parents=True, exist_ok=True)
+    for old in paths.BRAND_DIR.glob("logo.*"):
+        old.unlink()
+    (paths.BRAND_DIR / f"logo.{ext}").write_bytes(data)
+    audit(db, user, "update", "logo", None, ext)
+    db.commit()
+    flash(request, "Logo updated")
+    return go("/settings#look")
+
+
+@app.post("/settings/logo/reset")
+def logo_reset(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    for old in paths.BRAND_DIR.glob("logo.*"):
+        old.unlink()
+    audit(db, user, "reset", "logo", None, "")
+    db.commit()
+    flash(request, "Default logo restored")
+    return go("/settings#look")
+
+
+@app.post("/settings/about")
+def about_save(request: Request, repo: str = Form(""), auto: str = Form(""), user: User = Depends(need_user),
+               db: Session = Depends(get_db)):
+    repo = repo.strip().removeprefix("https://github.com/").strip("/")
+    if repo and not upd.REPO_RE.match(repo):
+        flash(request, "Repository must look like owner/name", True)
+        return go("/settings#about")
+    cfgs.set_text(db, "github_repo", repo)
+    cfgs.set_text(db, "update_auto", "1" if auto else "0")
+    audit(db, user, "update", "settings", None, "updates")
+    db.commit()
+    flash(request, "Saved")
+    return go("/settings#about")
+
+
+@app.post("/api/update/check")
+def update_check(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return upd.check_and_store(db)
+
+
+@app.post("/settings/bot-token")
+def bot_token_save(request: Request, token: str = Form(), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    token = token.strip()
+    if not re.fullmatch(r"\d{6,}:[A-Za-z0-9_-]{30,}", token):
+        flash(request, "That does not look like a bot token (from @BotFather): 123456789:AA...", True)
+        return go("/settings#about")
+    paths.write_env("BOT_TOKEN", token)
+    audit(db, user, "update", "settings", None, "bot token changed")  # the token itself is never logged
+    db.commit()
+    flash(request, "Bot token saved. The bot connects within ~30 seconds (installed app) - otherwise restart the bot.")
+    return go("/settings#about")

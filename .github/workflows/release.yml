@@ -1,0 +1,60 @@
+name: Build Windows installer & release
+
+on:
+  push:
+    tags: ["v*"]          # e.g. git tag v3.3.0 && git push --tags
+  workflow_dispatch:      # manual run (builds the installer as a downloadable artifact, no release)
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+
+  build:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install build dependencies
+        run: pip install -r requirements-build.txt
+      - name: Stamp version and repository
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") { $v = $env:GITHUB_REF_NAME.TrimStart("v") }
+          else { $v = (Select-String -Path app/version.py -Pattern '^VERSION = "(.+)"').Matches[0].Groups[1].Value }
+          "VERSION = `"$v`"`nREPO = `"${{ github.repository }}`"" | Out-File -Encoding ascii app/_build.py
+          "APP_VERSION=$v" | Out-File -Append -Encoding ascii $env:GITHUB_ENV
+      - name: Build app (PyInstaller)
+        run: pyinstaller packaging/ppi_attendance.spec --noconfirm
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$env:APP_VERSION" packaging\installer.iss
+      - name: Checksum
+        shell: pwsh
+        run: |
+          $f = "dist-installer\PPI-Attendance-Setup-$env:APP_VERSION.exe"
+          (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() + "  " + (Split-Path $f -Leaf) | Out-File -Encoding ascii "$f.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PPI-Attendance-Setup
+          path: dist-installer/*
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-installer/*
+          generate_release_notes: true

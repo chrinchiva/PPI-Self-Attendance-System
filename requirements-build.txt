@@ -1,0 +1,4 @@
+-r requirements.txt
+pyinstaller>=6.6
+pystray>=0.19
+pillow>=10

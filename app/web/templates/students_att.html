@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}{{ nav.sattend }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row"><label class="f">Date<input type="date" name="day" value="{{ day }}" class="inp"></label>
+<label class="f">Class<select name="class_id" class="inp"><option value="0">All</option>{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id==class_id }}>{{ class_label(c) }}</option>{% endfor %}</select></label><label class="f">Search<span class="search"><input class="inp" data-search="sa" placeholder="Class, teacher…"></span></label><button class="btn">Show</button></form></div>
+<div class="card scroll"><table class="tbl" id="sa"><thead><tr><th>Class</th><th>Session</th><th>Teacher</th><th>Present</th><th>Absent</th><th>Late</th><th>Permission</th><th>Survey</th><th></th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ class_label(x.c) }}</b></td><td>{{ x.slot.label }}</td><td>{{ x.t.name }}</td>
+<td><span style="color:var(--ok)">{{ x.s.present }}</span></td><td><span style="color:var(--danger)">{{ x.s.absent }}</span></td><td><span style="color:var(--warn)">{{ x.s.late }}</span></td><td><span style="color:var(--info)">{{ x.s.permission }}</span></td>
+<td>{% if x.sv and x.sv.submitted_at %}{{ badge('ok','Submitted') }} {% for i in (x.sv.issues or '').split(',') if i and i!='none' %}<span class="badge b-warn">{{ i }}</span> {% endfor %}{% else %}{{ badge('pending','Not submitted') }}{% endif %}</td>
+<td><a class="btn s sm" href="/student-attendance/{{ x.r.id }}">Open / edit</a></td></tr>
+{% else %}<tr><td colspan="9" class="empty">No sessions with student attendance for this filter.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

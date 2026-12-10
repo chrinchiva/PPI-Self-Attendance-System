@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block h1 %}{{ nav.classes }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="post" action="/classes/add" class="row">
+<label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Year<select name="year" class="inp">{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==y }}>Year {{ n }}</option>{% endfor %}</select></label>
+<label class="f">Class / group name<input class="inp" name="name" placeholder="Group A" required></label>
+<label class="f">Shift<select name="shift" class="inp"><option>morning</option><option>afternoon</option><option>evening</option></select></label><button class="btn">+ Add class</button></form></div>
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row">
+<label class="f">Faculty<select name="faculty" class="inp" onchange="this.form.submit()"><option value="0">All faculties</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Shift<select name="shift" class="inp" onchange="this.form.submit()"><option value="">All</option>{% for s in ['morning','afternoon','evening'] %}<option {{ 'selected' if s==sh }}>{{ s }}</option>{% endfor %}</select></label>
+<div class="f">Year<div class="row" style="gap:.3rem"><a class="btn sm {{ '' if y==0 else 's' }}" href="?faculty={{ f }}&shift={{ sh }}&year=0">All</a>{% for n in years %}<a class="btn sm {{ '' if y==n else 's' }}" href="?faculty={{ f }}&shift={{ sh }}&year={{ n }}">Y{{ n }}</a>{% endfor %}</div></div>
+<label class="f">Search<span class="search"><input class="inp" data-search="ct" placeholder="Class, faculty…"></span></label><span class="chip" data-found="ct"></span></form></div>
+<div class="card scroll"><table class="tbl" id="ct"><thead><tr><th>Faculty</th><th>Year</th><th>Class</th><th>Shift</th><th>Students</th></tr></thead><tbody>
+{% for x in rows %}<tr><td>{{ x.c.faculty.name_en }}</td><td><span class="badge b-info">Year {{ x.c.year }}</span></td><td><a href="/classes/{{ x.c.id }}"><b>{{ x.c.name }}</b></a></td><td>{{ x.c.shift }}</td><td>{{ x.n }}</td></tr>
+{% else %}<tr><td colspan="5" class="empty">No classes for this filter.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

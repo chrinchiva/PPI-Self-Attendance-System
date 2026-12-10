@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+venv/
+.venv/
+.env
+data/
+build/
+dist/
+dist-installer/
+app/_build.py
+.pytest_cache/

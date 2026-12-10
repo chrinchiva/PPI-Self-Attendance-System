@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_ui.html" import badge, icon %}{% block h1 %}{{ c.faculty.name_en }} · Year {{ c.year }} · {{ c.name }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="post" action="/classes/{{ c.id }}/update" class="row">
+<label class="f">Name<input class="inp" name="name" value="{{ c.name }}" required></label>
+<label class="f">Year<select name="year" class="inp">{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==c.year }}>Year {{ n }}</option>{% endfor %}</select></label>
+<label class="f">Shift<select name="shift" class="inp">{% for s in ['morning','afternoon','evening'] %}<option {{ 'selected' if s==c.shift }}>{{ s }}</option>{% endfor %}</select></label>
+<button class="btn s">Save class</button><span class="sp"></span><a class="btn" href="/classes/{{ c.id }}/qr" target="_blank">{{ icon('file') }} Print student QR cards</a></form></div>
+<div class="grid g2" style="margin-bottom:1rem">
+<form method="post" action="/classes/{{ c.id }}/students/add" class="card row"><label class="f">Student ID<input class="inp" name="student_code" required></label><label class="f">Name<input class="inp" name="name" required></label><label class="f">Phone<input class="inp" name="phone"></label><button class="btn">+ Add</button></form>
+<form method="post" action="/classes/{{ c.id }}/students/import" enctype="multipart/form-data" class="card row"><label class="f">Excel (.xlsx) columns: ID, Name, Phone<input type="file" name="file" accept=".xlsx" required></label><button class="btn s">Import</button></form></div>
+<div class="card" style="margin-bottom:1rem"><div class="row"><label class="f">Search students<span class="search"><input class="inp" data-search="st" placeholder="Name or ID…"></span></label><span class="chip" data-found="st"></span></div></div>
+<div class="card scroll"><table class="tbl" id="st"><thead><tr><th>ID</th><th>Name</th><th>Phone</th><th>Telegram / QR</th><th>Attendance</th><th></th></tr></thead><tbody>
+{% for s in students %}{% set p = pct.get(s.id) %}<tr><td>{{ s.student_code }}</td><td>{{ s.name }}</td><td>{{ s.phone or '' }}</td>
+<td>{% if s.telegram_id %}<span class="badge b-ok">Linked</span>{% elif bot_username and s.invite_token %}<a class="btn s sm" href="/students/{{ s.id }}/qr.svg" target="_blank">Show QR</a>{% else %}<span class="badge b-mute">No QR</span>{% endif %}</td>
+<td style="min-width:160px">{% if p and p[1] %}{% set v=(100*p[0]/p[1])|round|int %}<div class="bar" style="--c:{{ 'var(--ok)' if v>=85 else ('var(--warn)' if v>=70 else 'var(--danger)') }}"><i style="width:{{ v }}%"></i></div><small>{{ v }}% ({{ p[0] }}/{{ p[1] }})</small>{% else %}<small style="color:var(--muted)">no data</small>{% endif %}</td>
+<td class="row" style="gap:.3rem;flex-wrap:nowrap"><form method="post" action="/students/{{ s.id }}/qr/reset" data-confirm="Unlink this student's Telegram and make a new QR?"><button class="btn s sm">Reset QR</button></form>
+<form method="post" action="/students/{{ s.id }}/delete" data-confirm="Delete this student?"><button class="btn d sm">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="6" class="empty">No students yet.</td></tr>{% endfor %}</tbody></table></div>
+<p><a href="/classes">← Back</a></p>{% endblock %}

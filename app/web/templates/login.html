@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block public %}
+<div class="login"><form method="post" action="/login" class="card grid" style="gap:1rem">
+<div style="text-align:center"><img src="{{ logo_url() }}" alt="" style="width:84px;height:84px;border-radius:20px;object-fit:contain;margin-bottom:.4rem"><div class="brand" style="color:var(--text);justify-content:center">PPI Attendance</div>
+<div style="color:var(--muted);font-size:.85rem">Teacher attendance management</div></div>
+<label class="f">Username<input class="inp" name="username" autofocus required></label>
+<label class="f">Password<input class="inp" type="password" name="password" required></label>
+<button class="btn" style="justify-content:center">Sign in</button></form></div>{% endblock %}

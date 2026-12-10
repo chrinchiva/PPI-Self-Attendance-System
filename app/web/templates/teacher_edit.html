@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block h1 %}Edit teacher {{ t.teacher_code }}{% endblock %}{% block body %}
+<form method="post" class="card grid" style="max-width:520px">
+<label class="f">Name<input class="inp" name="name" value="{{ t.name }}" required></label>
+<label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==t.faculty_id }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Phone<input class="inp" name="phone" value="{{ t.phone or '' }}"></label>
+<label class="f">Role (head/admin can approve leave & use Telegram admin tools)<select name="role" class="inp">{% for r in ['teacher','head','admin'] %}<option {{ 'selected' if r==t.role }}>{{ r }}</option>{% endfor %}</select></label>
+<label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if t.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if t.lang=='en' }}>English</option></select></label>
+<div class="row"><button class="btn">Save</button><a class="btn s" href="/teachers">Back</a></div></form>{% endblock %}

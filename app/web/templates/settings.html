@@ -1,0 +1,115 @@
+{% extends "base.html" %}{% from "_ui.html" import icon, badge %}
+{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><script src="/static/vendor/leaflet/leaflet.js"></script><script src="/static/maplayers.js"></script>{% endblock %}
+{% block h1 %}{{ nav.settings }}{% endblock %}{% block body %}
+<div class="tabs"><a data-tab="rules" class="on">Rules</a><a data-tab="campus">Campus & map</a><a data-tab="sessions">Sessions</a><a data-tab="holidays">Holidays</a><a data-tab="look">Appearance</a><a data-tab="backup">Backup</a><a data-tab="security">Security</a><a data-tab="about">About & Updates</a></div>
+
+<section class="pane on" id="rules"><form method="post" action="/settings/rules" class="card"><h2>Attendance rules (also editable in Telegram by admins)</h2>
+<div class="grid g3">{% for k,lab in labels.items() %}<label class="f"><span style="color:var(--text);font-weight:600">{{ lab[0] }}</span>
+<input class="inp" type="number" step="1" min="0" name="{{ k }}" value="{{ rules[k] }}"><small>{{ lab[1] }}</small></label>{% endfor %}</div>
+<div class="row" style="margin-top:1rem"><button class="btn">Save rules</button></div></form></section>
+
+<section class="pane" id="campus"><div class="card"><h2>Campus location (geofence) - click the map, drag the pin, or use your current location</h2>
+<form method="post" action="/settings/campus/save" class="row" id="cform" style="margin-bottom:.8rem">
+<label class="f">Campus<select class="inp" id="csel" name="campus_id">{% for c in campuses %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}<option value="new">+ New campus</option></select></label>
+<label class="f">Name<input class="inp" name="name" id="c_name" required></label>
+<label class="f">Latitude<input class="inp" type="number" step="any" name="lat" id="c_lat" required style="width:140px"></label>
+<label class="f">Longitude<input class="inp" type="number" step="any" name="lng" id="c_lng" required style="width:140px"></label>
+<label class="f">Radius (m)<input class="inp" type="number" min="20" max="2000" name="radius_m" id="c_rad" required style="width:100px"></label>
+<label class="f">Active<select class="inp" name="active" id="c_act"><option value="1">Yes</option><option value="0">No</option></select></label>
+<button class="btn">Save campus</button><button type="button" class="btn s" id="myloc">📍 Use my current location</button></form>
+<div class="row" style="margin-bottom:.6rem"><input class="inp" id="q" placeholder="Search a place (needs internet), e.g. Preah Kossomak Polytechnic Institute" style="flex:1"><button type="button" class="btn s" id="qgo">Search</button></div>
+<div id="pick"></div><p style="color:var(--muted);font-size:.85rem">Tip: stand in the middle of the campus on a phone/laptop with GPS and press "Use my current location". Teachers outside the blue circle cannot check in.</p></div></section>
+
+<section class="pane" id="sessions"><div class="card scroll"><h2>Session times</h2><table class="tbl"><thead><tr><th>Session</th><th>Start</th><th>End</th><th></th></tr></thead><tbody>
+{% for s in slots %}<tr><form method="post" action="/settings/slot/{{ s.id }}"><td><b>{{ s.shift }} {{ s.number }}</b></td><td><input type="time" class="inp" name="start" value="{{ s.start.strftime('%H:%M') }}"></td><td><input type="time" class="inp" name="end" value="{{ s.end.strftime('%H:%M') }}"></td><td><button class="btn sm">Save</button></td></form></tr>{% endfor %}</tbody></table></div></section>
+
+<section class="pane" id="holidays"><div class="card"><h2>Holidays / no-class days</h2><form method="post" action="/settings/holiday/add" class="row"><label class="f">Date<input type="date" name="day" class="inp" required></label><label class="f">Name<input name="name" class="inp"></label><button class="btn">+ Add</button></form>
+<table class="tbl" style="margin-top:1rem"><tbody>{% for h in holidays %}<tr><td>{{ h.day }}</td><td>{{ h.name }}</td><td><form method="post" action="/settings/holiday/{{ h.id }}/delete"><button class="btn d sm">Remove</button></form></td></tr>{% else %}<tr><td class="empty">No holidays set.</td></tr>{% endfor %}</tbody></table></div></section>
+
+<section class="pane" id="look"><div class="card grid" style="gap:1.2rem"><h2>Appearance (saved on this computer)</h2>
+<div><b>Accent color</b><div class="swatches" style="margin:.5rem 0">{% for c in ['#2563eb','#7c3aed','#db2777','#dc2626','#ea580c','#d97706','#16a34a','#0d9488','#0284c7','#475569'] %}<span class="sw" style="background:{{ c }}" data-pref="accent={{ c }}"></span>{% endfor %}</div>
+<label class="f" style="width:160px">Custom<input type="color" id="accentPick" style="height:36px;width:80px"></label></div>
+<div><b>Sidebar color</b><div style="margin:.5rem 0"><input type="color" id="sidePick" style="height:36px;width:80px"> <button class="btn s sm" onclick="localStorage.removeItem('ppi.side');PPI.apply()">Reset</button></div></div>
+<div class="row"><div><b>Theme</b><div class="row" style="margin-top:.4rem"><button class="btn s sm" data-pref="theme=light">Light</button><button class="btn s sm" data-pref="theme=dark">Dark</button><button class="btn s sm" data-pref="theme=auto">Auto</button></div></div>
+<div><b>Density</b><div class="row" style="margin-top:.4rem"><button class="btn s sm" data-pref="density=comfortable">Comfortable</button><button class="btn s sm" data-pref="density=compact">Compact</button></div></div>
+<div><b>Text size</b><div class="row" style="margin-top:.4rem"><button class="btn s sm" data-pref="fs=13">Small</button><button class="btn s sm" data-pref="fs=14">Normal</button><button class="btn s sm" data-pref="fs=16">Large</button></div></div>
+<div><b>Animations</b><div class="row" style="margin-top:.4rem"><button class="btn s sm" data-pref="motion=on">On</button><button class="btn s sm" data-pref="motion=off">Off</button></div></div></div>
+<div><b>Logo</b> <small style="color:var(--muted)">(shown in the sidebar, login page and QR cards)</small>
+<form method="post" action="/settings/logo" enctype="multipart/form-data" class="row" style="margin-top:.4rem"><img src="{{ logo_url() }}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:contain"><input type="file" name="file" accept="image/png,image/jpeg,image/webp" required><button class="btn s sm">Upload logo</button></form>
+{% if custom_logo %}<form method="post" action="/settings/logo/reset" style="margin-top:.4rem"><button class="btn s sm">Use default logo</button></form>{% endif %}</div>
+<div><b>Status colors (fixed so meaning is always the same)</b><div class="row" style="margin-top:.5rem">{{ badge('open') }} {{ badge('late') }} {{ badge('missing') }} {{ badge('leave') }} {{ badge('pending') }} {{ badge('closed') }}</div></div></div></section>
+
+<section class="pane" id="backup"><div class="card"><h2>Backups</h2><p style="color:var(--muted)">Automatic nightly backup at 02:00 (while the bot is running); last 30 kept in <span class="kbd">data/backups</span>. Copy that folder to Google Drive / Synology (automatic upload comes in the next milestone).</p>
+<form method="post" action="/settings/backup/now"><button class="btn">{{ icon('download') }} Backup now</button></form>
+<table class="tbl" style="margin-top:1rem"><thead><tr><th>File</th><th>Size</th><th>Created</th></tr></thead><tbody>
+{% for f,sz,at in backups %}<tr><td><a href="/backups/{{ f }}">{{ f }}</a></td><td>{{ (sz/1024)|round|int }} KB</td><td>{{ at }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No backups yet.</td></tr>{% endfor %}</tbody></table></div></section>
+
+
+<section class="pane" id="about">
+<div class="card" style="display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap"><img src="{{ logo_url() }}" alt="" style="width:72px;height:72px;border-radius:16px;object-fit:contain">
+<div><h2 style="margin:0">PPI Attendance</h2><div style="color:var(--muted)">Version <b>{{ APP_VERSION }}</b> · Teacher &amp; student attendance with Telegram</div></div>
+<span class="sp"></span><span id="updBadge" class="badge {{ 'b-warn' if upd_cache.get('newer') else 'b-mute' }}">{{ 'Update ' ~ upd_cache.get('latest') ~ ' available' if upd_cache.get('newer') else 'Not checked' }}</span></div>
+
+<div class="card" style="margin-top:1rem"><h2>Software updates</h2>
+<form method="post" action="/settings/about" class="row" style="margin-bottom:.8rem">
+<label class="f" style="min-width:280px">GitHub repository (owner/name)<input class="inp" name="repo" value="{{ repo }}" placeholder="your-account/ppi-attendance"></label>
+<label class="f" style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" name="auto" value="1" {{ 'checked' if auto_upd }}> Check automatically (every 12 h)</label>
+<button class="btn s">Save</button></form>
+<div class="row"><button class="btn" id="updGo">{{ icon('download') }} Check for updates now</button><span id="updMsg" style="color:var(--muted)">
+{% if upd_cache.get('error') %}{{ upd_cache.error }}{% elif upd_cache.get('ok') %}Last check: {{ upd_cache.checked_at[:16].replace('T',' ') }} UTC{% endif %}</span></div>
+<div id="updBox" style="margin-top:1rem">{% if upd_cache.get('newer') %}
+<div class="card" style="border-left:4px solid var(--ok)"><b>Version {{ upd_cache.latest }} is available</b> <small>({{ upd_cache.published }})</small>
+<pre style="white-space:pre-wrap;color:var(--muted);font-family:inherit">{{ upd_cache.notes }}</pre>
+{% if upd_cache.asset_url %}<a class="btn" href="{{ upd_cache.asset_url }}">{{ icon('download') }} Download installer ({{ upd_cache.asset_mb }} MB)</a> {% endif %}<a class="btn s" href="{{ upd_cache.page }}" target="_blank" rel="noopener">Release notes</a>
+<p style="color:var(--muted);font-size:.85rem">Run the downloaded installer. It closes the app, upgrades it and keeps all your data. A backup is made nightly; press "Backup now" in the Backup tab first if you like.</p></div>{% endif %}</div></div>
+
+<div class="card" style="margin-top:1rem"><h2>Telegram bot</h2>
+<p>Status: {% if token_set %}<span class="badge b-ok">token set</span>{% else %}<span class="badge b-danger">no token - bot cannot start</span>{% endif %}
+<span style="color:var(--muted)"> Create a bot with @BotFather and paste its token. It is stored only in the .env file on this computer.</span></p>
+<form method="post" action="/settings/bot-token" class="row"><label class="f" style="min-width:340px">Bot token<input class="inp" name="token" type="password" autocomplete="off" placeholder="123456789:AA…" required></label><button class="btn">Save token</button></form></div>
+
+<div class="card" style="margin-top:1rem"><h2>Where is my data?</h2><p><span class="kbd">{{ data_dir }}</span></p>
+<p style="color:var(--muted);font-size:.85rem">Database, backups, logs and your logo live here. {% if frozen %}Uninstalling the app does not delete it.{% endif %} Copy the <b>backups</b> folder to Google Drive / Synology for safety.</p></div>
+</section>
+
+<section class="pane" id="security"><form method="post" action="/password" class="card grid" style="max-width:420px"><h2>Change my password</h2>
+<label class="f">Current<input type="password" name="old" class="inp" required></label><label class="f">New (8+ characters)<input type="password" name="new" class="inp" required minlength="8"></label><button class="btn">Change password</button></form></section>
+
+<script>
+L.Icon.Default.imagePath='/static/vendor/leaflet/images/';
+const CAMPUS={{ campuses_json|tojson }};
+const $=id=>document.getElementById(id);
+let map,marker,circle;
+function init(){
+  const first=CAMPUS[0]||{id:'new',name:'PPI Main Campus',lat:11.5564,lng:104.9282,radius_m:150,active:true};
+  map=PPI.baseMap('pick',{}).setView([first.lat,first.lng],17);
+  marker=L.marker([first.lat,first.lng],{draggable:true}).addTo(map);
+  circle=L.circle([first.lat,first.lng],{radius:first.radius_m,color:'#2563eb',fillOpacity:.12}).addTo(map);
+  marker.on('dragend',()=>setPos(marker.getLatLng()));
+  map.on('click',e=>setPos(e.latlng));
+  ['c_lat','c_lng','c_rad'].forEach(i=>$(i).addEventListener('input',fromInputs));
+  $('csel').addEventListener('change',()=>load($('csel').value));
+  load(first.id);
+}
+function load(id){const c=CAMPUS.find(x=>String(x.id)===String(id))||{name:'',lat:+$('c_lat').value||11.5564,lng:+$('c_lng').value||104.9282,radius_m:150,active:true};
+  $('csel').value=CAMPUS.find(x=>String(x.id)===String(id))?id:'new';
+  $('c_name').value=c.name;$('c_lat').value=c.lat;$('c_lng').value=c.lng;$('c_rad').value=c.radius_m;$('c_act').value=c.active?'1':'0';fromInputs(true)}
+function setPos(ll){$('c_lat').value=ll.lat.toFixed(6);$('c_lng').value=ll.lng.toFixed(6);fromInputs()}
+function fromInputs(center){const lat=+$('c_lat').value,lng=+$('c_lng').value,r=+$('c_rad').value||150;if(isNaN(lat)||isNaN(lng))return;
+  marker.setLatLng([lat,lng]);circle.setLatLng([lat,lng]).setRadius(r);if(center===true||!map.getBounds().contains([lat,lng]))map.setView([lat,lng],map.getZoom())}
+$('c_lat').addEventListener('paste',ev=>{const t=(ev.clipboardData||window.clipboardData).getData('text');const m=t.match(/(-?\d+\.\d+)\s*[, ]\s*(-?\d+\.\d+)/);if(m){ev.preventDefault();setPos({lat:+m[1],lng:+m[2]});map.setView([+m[1],+m[2]],18)}});
+$('myloc').onclick=()=>{if(!navigator.geolocation){alert('This browser has no GPS');return}
+  $('myloc').textContent='Locating…';
+  navigator.geolocation.getCurrentPosition(p=>{setPos({lat:p.coords.latitude,lng:p.coords.longitude});map.setView([p.coords.latitude,p.coords.longitude],18);$('myloc').textContent='📍 Use my current location (±'+Math.round(p.coords.accuracy)+' m)'},
+   e=>{$('myloc').textContent='📍 Use my current location';
+     let m=$('locmsg');if(!m){m=document.createElement('div');m.id='locmsg';m.className='card';m.style.cssText='margin-top:.6rem;border-left:4px solid var(--warn);font-size:.85rem';$('myloc').parentNode.appendChild(m)}
+     m.innerHTML=(e.code===1?'<b>Location is blocked for this site.</b><br>Click the 🔒 / tune icon left of the address bar → Site settings → Location → <b>Allow</b>, then reload and try again. Windows also needs Settings → Privacy → Location = On.':'<b>Could not get location</b> ('+e.message+').')+'<br>No problem - you can instead <b>click the map</b>, use the search box, or paste coordinates from Google Maps (right-click a place → click the numbers) into Latitude / Longitude.'},{enableHighAccuracy:true,timeout:15000})};
+$('qgo').onclick=async()=>{const q=$('q').value.trim();if(!q)return;try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q='+encodeURIComponent(q));const j=await r.json();
+  if(j[0]){setPos({lat:+j[0].lat,lng:+j[0].lon});map.setView([+j[0].lat,+j[0].lon],18)}else alert('Not found')}catch(e){alert('Search needs internet. Click the map instead.')}};
+$('updGo').onclick=async()=>{const b=$('updGo');b.disabled=true;$('updMsg').textContent='Checking…';
+  try{const r=await fetch('/api/update/check',{method:'POST',credentials:'same-origin'});const j=await r.json();
+   if(!j.ok){$('updMsg').textContent=j.error}else if(j.newer){$('updMsg').textContent='New version '+j.latest+' found';location.reload()}else{$('updMsg').textContent='You are up to date (version '+j.current+').';$('updBox').innerHTML=''}}
+  catch(e){$('updMsg').textContent='Check failed: '+e}b.disabled=false};
+document.querySelector('[data-tab=campus]').addEventListener('click',()=>setTimeout(()=>map.invalidateSize(),80));
+init();
+</script>{% endblock %}

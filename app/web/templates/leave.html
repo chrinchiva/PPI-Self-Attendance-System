@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}{{ nav.leave }}{% endblock %}{% block body %}
+<div class="tabs"><a href="/leave?status=pending" class="{{ 'on' if st=='pending' }}">Pending</a><a href="/leave?status=approved" class="{{ 'on' if st=='approved' }}">Approved</a><a href="/leave?status=rejected" class="{{ 'on' if st=='rejected' }}">Rejected</a><a href="/leave?status=all" class="{{ 'on' if st=='all' }}">All</a></div>
+<div class="card" style="margin-bottom:1rem"><label class="f">Search<span class="search"><input class="inp" data-search="lt" placeholder="Teacher, reason…"></span></label></div>
+<div class="card scroll"><table class="tbl" id="lt"><thead><tr><th>Teacher</th><th>Type</th><th>Dates</th><th>Reason</th><th>Status</th><th>Decision</th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ x.t.name }}</b><br><small style="color:var(--muted)">{{ x.t.faculty.name_en }}</small></td><td>{{ x.l.kind }}</td>
+<td>{{ x.l.date_from }}{% if x.l.date_to!=x.l.date_from %} → {{ x.l.date_to }}{% endif %}</td><td>{{ x.l.reason or '-' }}</td><td>{{ badge(x.l.status) }}{% if x.l.decided_by %}<br><small>{{ x.l.decided_by }}</small>{% endif %}</td>
+<td>{% if x.l.status=='pending' %}<form method="post" action="/leave/{{ x.l.id }}/decide" class="row" style="gap:.3rem"><input class="inp" name="comment" placeholder="Comment (optional)" style="width:150px">
+<button name="decision" value="approve" class="btn ok sm">Approve</button><button name="decision" value="reject" class="btn d sm">Reject</button></form>{% else %}{{ x.l.comment or '' }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">Nothing here.</td></tr>{% endfor %}</tbody></table></div>
+<p style="color:var(--muted);font-size:.85rem">Approved leave removes the teacher from "not checked in" alarms and pauses their reminders on those days.</p>{% endblock %}

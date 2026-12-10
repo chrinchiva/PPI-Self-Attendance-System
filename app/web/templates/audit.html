@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block h1 %}{{ nav.audit }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><label class="f">Search<span class="search"><input class="inp" data-search="au" placeholder="Who, action, detail…"></span></label></div>
+<div class="card scroll"><table class="tbl" id="au"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Entity</th><th>Detail</th></tr></thead><tbody>
+{% for l in rows %}<tr><td style="white-space:nowrap">{{ l.at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ l.actor }}</td><td>{{ l.action }}</td><td>{{ l.entity }} {{ l.entity_id or '' }}</td><td>{{ l.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

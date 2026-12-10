@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% from "_ui.html" import badge, icon %}{% block h1 %}{{ nav.teachers }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row">
+<label class="f">Faculty<select name="faculty" class="inp"><option value="0">All</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Status<select name="status" class="inp"><option value="">All</option>{% for s in ['unlinked','pending','approved','blocked'] %}<option {{ 'selected' if s==st }}>{{ s }}</option>{% endfor %}</select></label>
+<button class="btn s">Filter</button><label class="f">Search<span class="search"><input class="inp" data-search="tt" placeholder="Name, ID, phone…"></span></label><span class="chip" data-found="tt"></span><span class="sp"></span>
+<a class="btn s" href="/teachers/invites.xlsx">{{ icon('download') }} Export invite links (Excel)</a></form></div>
+{% if not bot_username %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Invite links need the bot to have started once (so its @username is known). Start <span class="kbd">start.bat</span> first.</div>{% endif %}
+<div class="card" style="margin-bottom:1rem"><form method="post" action="/teachers/add" class="row">
+<label class="f">Teacher ID<input class="inp" name="teacher_code" required></label><label class="f">Full name<input class="inp" name="name" required></label>
+<label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}">{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Phone<input class="inp" name="phone"></label><button class="btn">+ Add teacher</button></form></div>
+<div class="card scroll"><table class="tbl" id="tt"><thead><tr><th>ID</th><th>Name</th><th>Faculty</th><th>Role</th><th>Telegram</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+{% for t in rows %}<tr><td>{{ t.teacher_code }}</td><td><a href="/teachers/{{ t.id }}"><b>{{ t.name }}</b></a><br><small style="color:var(--muted)">{{ t.phone or '' }}</small></td><td>{{ t.faculty.name_en }}</td><td>{{ t.role }}</td>
+<td>{% if t.telegram_id %}<span class="badge b-ok">Linked</span>{% elif t.invite_token and bot_username %}<button type="button" class="btn s sm" data-copy="https://t.me/{{ bot_username }}?start={{ t.invite_token }}">{{ icon('link') }} Copy invite</button>{% else %}<span class="badge b-mute">No</span>{% endif %}</td>
+<td>{{ badge(t.status) }}</td>
+<td><form method="post" action="/teachers/{{ t.id }}/status" class="row" style="gap:.3rem">
+{% if t.status in ['pending','blocked'] %}<button name="action" value="approve" class="btn ok sm">Approve</button>{% endif %}
+{% if not t.telegram_id %}<button name="action" value="invite" class="btn s sm">{{ 'New invite' if t.invite_token else 'Create invite' }}</button>{% endif %}
+{% if t.status!='blocked' %}<button name="action" value="block" class="btn d sm">Block</button>{% endif %}
+{% if t.telegram_id %}<button name="action" value="unlink" class="btn s sm" onclick="return confirm('Unlink Telegram account?')">Unlink</button>{% endif %}</form></td></tr>
+{% else %}<tr><td colspan="7" class="empty">No teachers.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

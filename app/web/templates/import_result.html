@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}Schedule import{% endblock %}{% block body %}
+<div class="card" style="border-left:4px solid {{ 'var(--ok)' if res.ok else 'var(--danger)' }}">
+{% if res.ok %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.skipped }} skipped (already existed or slot occupied)</h2>
+{% else %}<h2>{{ badge('rejected','Nothing imported') }} Fix these {{ res.errors|length }} problem(s) and upload again</h2>
+<ul>{% for e in res.errors[:200] %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+<a class="btn" href="/timetable">Back to timetable</a></div>{% endblock %}

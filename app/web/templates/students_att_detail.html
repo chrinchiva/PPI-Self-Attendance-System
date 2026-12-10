@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}{{ c.name }} · {{ slot.label }}{% endblock %}{% block body %}
+<p style="color:var(--muted)">{{ day }} · teacher {{ t.name }}{% if sv and sv.issues %} · issues: {{ sv.issues }}{% endif %}{% if sv and sv.remarks %} · remarks: {{ sv.remarks }}{% endif %}</p>
+<form method="post" class="card scroll"><table class="tbl"><thead><tr><th>ID</th><th>Student</th><th>Status</th><th>How</th><th>Note</th></tr></thead><tbody>
+{% for m,s in rows %}<tr><td>{{ s.student_code }}</td><td>{{ s.name }}</td>
+<td><select name="st_{{ s.id }}" class="inp">{% for v in statuses %}<option value="{{ v }}" {{ 'selected' if v==m.status }}>{{ v }}</option>{% endfor %}</select></td>
+<td>{% if m.method=='self' %}<span class="badge b-ok">📍 QR/location {{ m.distance_m|round|int }} m</span> <small>{{ m.checked_at.strftime('%H:%M') if m.checked_at }}</small>{% else %}<small style="color:var(--muted)">teacher</small>{% endif %}</td><td><input class="inp" name="note_{{ s.id }}" value="{{ m.note or '' }}"></td></tr>{% endfor %}</tbody></table>
+<div class="row" style="margin-top:1rem"><button class="btn">Save changes</button><a class="btn s" href="/student-attendance?day={{ day }}">Back</a><small style="color:var(--muted)">Admin edits are logged and override the teacher lock.</small></div></form>{% endblock %}

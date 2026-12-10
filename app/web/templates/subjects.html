@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block h1 %}{{ nav.subjects }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="post" action="/subjects/add" class="row">
+<label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Year<select name="year" class="inp"><option value="0">All years</option>{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==y }}>Year {{ n }}</option>{% endfor %}</select></label>
+<label class="f">Subject<input class="inp" name="name" required></label><button class="btn">+ Add</button></form></div>
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row">
+<label class="f">Faculty<select name="faculty" class="inp" onchange="this.form.submit()"><option value="0">All faculties</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<div class="f">Year<div class="row" style="gap:.3rem"><a class="btn sm {{ '' if y==-1 else 's' }}" href="?faculty={{ f }}&year=-1">All</a><a class="btn sm {{ '' if y==0 else 's' }}" href="?faculty={{ f }}&year=0">Every year</a>{% for n in years %}<a class="btn sm {{ '' if y==n else 's' }}" href="?faculty={{ f }}&year={{ n }}">Y{{ n }}</a>{% endfor %}</div></div>
+<label class="f">Search<span class="search"><input class="inp" data-search="sj" placeholder="Subject…"></span></label><span class="chip" data-found="sj"></span></form></div>
+<div class="card scroll"><table class="tbl" id="sj"><thead><tr><th>Faculty</th><th>Year</th><th>Subject</th><th></th></tr></thead><tbody>
+{% for s in rows %}<tr><td>{{ s.faculty.name_en }}</td>
+<form method="post" action="/subjects/{{ s.id }}/update"><td><select name="year" class="inp" onchange="this.form.submit()"><option value="0" {{ 'selected' if s.year==0 }}>All years</option>{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==s.year }}>Year {{ n }}</option>{% endfor %}</select></td>
+<td><input class="inp" name="name" value="{{ s.name }}" style="width:100%" onchange="this.form.submit()"></td></form>
+<td><form method="post" action="/subjects/{{ s.id }}/delete" data-confirm="Delete subject?"><button class="btn d sm">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="4" class="empty">No subjects for this filter.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_ui.html" import icon %}{% block h1 %}{{ nav.timetable }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><h2>Teaching schedule via Excel</h2>
+<div class="row"><a class="btn s" href="/timetable/template.xlsx">{{ icon('download') }} Download blank template (with dropdowns)</a><a class="btn s" href="/timetable/export.xlsx">{{ icon('download') }} Export current schedule</a><span class="sp"></span>
+<form method="post" action="/timetable/import" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".xlsx" required>
+<label style="display:flex;gap:.3rem;align-items:center;font-size:.85rem"><input type="checkbox" name="replace" value="1"> replace ALL existing schedule</label><button class="btn">{{ icon('upload') }} Import</button></form></div>
+<small style="color:var(--muted)">Admins fill one row per teacher/day/session. The import checks everything first and applies nothing if any row has a problem.</small></div>
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row"><label class="f">Class<select name="class_id" class="inp" onchange="this.form.submit()">{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id==class_id }}>{{ class_label(c) }}</option>{% endfor %}</select></label></form>
+<form method="post" action="/timetable/add" class="row" style="margin-top:.7rem"><input type="hidden" name="class_id" value="{{ class_id }}">
+<label class="f">Day<select name="weekday" class="inp">{% for d in weekdays %}<option value="{{ loop.index0 }}">{{ d }}</option>{% endfor %}</select></label>
+<label class="f">Session<select name="slot_id" class="inp">{% for s in slots %}<option value="{{ s.id }}">{{ s.label }}</option>{% endfor %}</select></label>
+<label class="f">Subject (this faculty & year)<select name="subject_id" class="inp">{% for s in subjects %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
+<label class="f">Teacher<select name="teacher_id" class="inp">{% for t in teachers %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
+<label class="f">Room<input name="room" class="inp" style="width:90px"></label><button class="btn">+ Add (conflict-checked)</button></form></div>
+<div class="card scroll"><table class="tbl"><thead><tr><th>Session</th>{% for d in weekdays %}<th>{{ d }}</th>{% endfor %}</tr></thead><tbody>
+{% for s in slots %}<tr><td style="white-space:nowrap"><b>{{ s.label }}</b></td>
+{% for d in range(7) %}<td>{% for x in grid.get((d, s.id), []) %}<div style="margin-bottom:.3rem;border-radius:8px;padding:.3rem .5rem;background:var(--accent-soft);border-left:3px solid var(--accent)"><b>{{ x.s.name if x.s }}</b><br><small>{{ x.t.name if x.t }}{% if x.e.room %} · {{ x.e.room }}{% endif %}</small>
+<form method="post" action="/timetable/{{ x.e.id }}/delete" style="display:inline" data-confirm="Remove this session?"><button class="btn d sm" style="padding:0 .35rem;float:right">✕</button></form></div>{% endfor %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endblock %}

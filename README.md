@@ -1,0 +1,61 @@
+# PPI Teacher Attendance System
+
+Telegram bot (teachers) + web dashboard (admin). Status: M1-M3 done + new UI. Pending: reports/PDF, Google Drive & Synology
+upload, rotating QR, user roles on the web.
+
+## Install / upgrade (Windows)
+1. First time: `py -m venv venv`, then `copy .env.example .env` and put your **BOT_TOKEN** in `.env`.
+2. Every time you unzip a new version over the old folder (KEEP your `.env` and the `data` folder):
+   `venv\Scripts\pip install -r requirements.txt`  (the database upgrades itself, nothing is lost).
+3. Run `start.bat` -> bot + web start, browser opens http://127.0.0.1:8000
+   Login `admin` / `ChangeMe123` (change it: Settings > Security).
+
+## First-time setup (10 minutes)
+1. **Settings > Campus & map**: open the tab, press *Use my current location* while standing on campus (or click the map /
+   search the place), set the radius, *Save campus*. Check-in only works inside this circle.
+2. **Settings > Sessions**: check start/end times (morning start 07:00 is an assumption).
+3. **Classes & Students**, **Subjects**: add classes, import students from Excel (ID, Name, Phone).
+4. **Timetable > Download blank template**: give it to the admin/faculty, fill one row per teacher/day/session
+   (dropdowns prevent typos), then **Import**. Bad rows are listed and nothing is applied until all rows are valid.
+5. **Teachers**: add teachers (Teacher ID, name, faculty). Press **Copy invite** and send each teacher their link
+   (or **Export invite links (Excel)**). Teacher taps the link -> Telegram opens -> linked and approved automatically
+   (links are single-use; turn auto-approve off in Settings > Rules if you want to approve by hand).
+6. Mark one teacher per faculty as role `head` and yourself/staff as `admin` (Teachers > name > Role) to get Telegram
+   leave approvals and the in-Telegram admin settings.
+
+## What teachers see in Telegram
+- Pop-up list of **today's classes** (from the timetable): ⚪ not started / 🟢 teaching / ✅ done. Tap one -> send location
+  -> started. Every step has **Cancel**.
+- **Students**: tap names to cycle ✅ present -> ❌ absent -> 🕒 late -> 📝 permission, *All present*, *Submit*, then a
+  1-tap issue survey. Teachers can only edit their own class sessions, until the lock time (Settings > Rules).
+- **Leave**: type -> date -> days -> reason; head/admin get Approve/Reject buttons (or approve on the web); teacher is notified.
+- Automatic reminders: before the session, not-checked-in (also to the head), end of session (check-out + student attendance).
+- **Settings**: language, reminders; admins can change late minutes, radius, etc. right inside Telegram.
+
+## Reliability
+- Auto-migration of the database on every start; SQLite WAL; nightly backup 02:00 (`data/backups`, last 30) + *Backup now*.
+- Rotating logs in `data/logs`. Errors never crash the bot/web (friendly message + log). Forgotten check-outs auto-close.
+- Login lock after 5 wrong attempts, 8-hour session timeout, cross-site POST blocked, passwords hashed (scrypt).
+
+## Telegram location limits
+Telegram's location button can be spoofed with fake-GPS apps. Mitigations: freshness and forwarded-location checks, accuracy
+and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
+
+## Tests
+`python -m pytest -q`  (40 tests)
+
+## M3.1 additions
+- **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
+- **Search boxes** on teachers, classes, subjects, students, attendance, leave and audit; year chips and faculty filters on classes/subjects.
+- **Bot status chip** (top bar, every page) - green "Bot online @name" or blinking red "Bot OFFLINE". The bot writes a heartbeat every 20 s; offline after 75 s of silence. The dashboard also shows a red banner when offline.
+- **Student QR**: Classes -> open class -> "Print student QR cards". Each student scans their card, Telegram opens, START links the phone (single-use; "Reset QR" for a lost phone). Students then press "Check in" and share their live location; it is accepted only inside the campus radius and only while the teacher's session is open. Self check-ins show a 📍 and the distance in the teacher's list and in the admin view.
+- Setting `student_default_absent`: when on, students start as absent and are marked present only by check-in or by the teacher.
+- **Map fix**: the old "Access blocked" came from the Referrer-Policy header; now `strict-origin-when-cross-origin`. The map offers Street / Street (OSM) / Satellite and falls back automatically if a provider is blocked.
+- Upgrade: `pip install -r requirements.txt` (adds `segno`), then start as usual. Existing classes get their year from the name ("Year 2 ..."), otherwise Year 1 - edit on the Classes page.
+
+## Install as a Windows program (v3.2)
+Download `PPI-Attendance-Setup-x.y.z.exe` from the GitHub Releases page and run it (no Python needed).
+Start menu / desktop icon -> the dashboard opens in your browser and a tray icon (near the clock) keeps the web server and
+the Telegram bot running; right-click it for *Open dashboard / Check for updates / Quit*.
+First run: sign in `admin / ChangeMe123`, then **Settings -> About & Updates**: paste the Telegram bot token and your GitHub repository.
+See `RELEASING.md` to build and publish versions.

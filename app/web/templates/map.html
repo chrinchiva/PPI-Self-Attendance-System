@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><script src="/static/vendor/leaflet/leaflet.js"></script><script src="/static/maplayers.js"></script>{% endblock %}
+{% block h1 %}{{ nav.map }}{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row"><label class="f">Date<input type="date" name="day" value="{{ day }}" class="inp"></label><button class="btn">Show</button>
+<span class="chip"><span class="dot"></span> inside & on time</span><span class="chip"><span class="dot" style="background:var(--warn)"></span> late</span><span class="chip"><span class="dot off"></span> flagged</span></form></div>
+<div id="map"></div><p style="color:var(--muted)">Circles = allowed check-in area. Points = where teachers checked in on this day. Map tiles need internet; the circles/points work offline.</p>
+<script>
+L.Icon.Default.imagePath='/static/vendor/leaflet/images/';
+const C={{ campuses|tojson }}, P={{ points|tojson }};
+const map=PPI.baseMap('map',{}).setView(C.length?[C[0].lat,C[0].lng]:[11.55,104.92],17);
+const b=[];C.forEach(c=>{L.circle([c.lat,c.lng],{radius:c.radius,color:'#2563eb',fillOpacity:.08}).addTo(map).bindTooltip(c.name);b.push([c.lat,c.lng])});
+P.forEach(p=>{const col=p.flag?'#dc2626':(p.late?'#d97706':'#16a34a');
+ L.circleMarker([p.lat,p.lng],{radius:8,color:'#fff',weight:2,fillColor:col,fillOpacity:1}).addTo(map).bindPopup('<b>'+p.name+'</b><br>'+p.t+' · '+p.d+' m'+(p.flag?'<br>⚠ '+p.flag:''));b.push([p.lat,p.lng])});
+if(b.length>1)map.fitBounds(b,{padding:[40,40],maxZoom:18});
+</script>{% endblock %}

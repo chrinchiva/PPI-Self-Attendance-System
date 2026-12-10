@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}Edit attendance{% endblock %}{% block body %}
+<p style="color:var(--muted)">{{ t.name }} · {{ r.day }} · {{ slot.label }} · {{ badge(r.status) }} · method {{ r.method }} · {{ r.in_distance_m }} m from campus</p>
+<form method="post" class="card grid" style="max-width:560px">
+<label class="f">Start<input type="datetime-local" class="inp" name="start_time" value="{{ r.start_time.strftime('%Y-%m-%dT%H:%M') }}" required></label>
+<label class="f">End<input type="datetime-local" class="inp" name="end_time" value="{{ r.end_time.strftime('%Y-%m-%dT%H:%M') if r.end_time else '' }}"></label>
+<label class="f">Flags<input class="inp" name="flags" value="{{ r.flags }}"></label><label class="f">Note<input class="inp" name="note" value="{{ r.note or '' }}"></label>
+<label class="f">Reason for correction (required)<input class="inp" name="reason" required></label>
+<div class="row"><button class="btn">Save correction</button><a class="btn s" href="/attendance?day={{ r.day }}">Back</a></div></form>
+<div class="card scroll" style="margin-top:1rem"><h2>Change history</h2><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
+{% for l in logs %}<tr><td>{{ l.at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ l.actor }}</td><td>{{ l.action }}</td><td>{{ l.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

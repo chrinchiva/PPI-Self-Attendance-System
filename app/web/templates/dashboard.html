@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block h1 %}{{ nav.dashboard }}{% endblock %}{% block body %}
+<div style="display:flex;gap:1rem;align-items:center;margin-bottom:1rem;flex-wrap:wrap">
+<span style="color:var(--muted)">{{ now.strftime('%A, %d %B %Y') }}</span><span class="sp"></span>
+{% if pending %}<a class="btn w sm" href="/teachers?status=pending">{{ pending }} registration(s) waiting →</a>{% endif %}
+<span class="chip">Updated <b id="liveWhen">{{ now.strftime('%H:%M:%S') }}</b> · auto-refresh 20s</span></div>
+<div id="live" data-live="/live/dashboard" data-every="20">{% include "_live.html" %}</div>{% endblock %}
