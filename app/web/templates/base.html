@@ -13,7 +13,7 @@
 <aside class="side">
  <div class="brand"><img class="logo" src="{{ logo_url() }}" alt=""><span>PPI Attendance</span></div>
  <nav class="nav">
- {% for key,url,ic in [('dashboard','/','home'),('teachers','/teachers','users'),('classes','/classes','book'),('subjects','/subjects','layers'),('timetable','/timetable','calendar'),('attendance','/attendance','clock'),('sattend','/student-attendance','usercheck'),('leave','/leave','send'),('map','/map','map'),('settings','/settings','settings'),('audit','/audit','shield')] %}
+ {% for key,url,ic in [('dashboard','/','home'),('teachers','/teachers','users'),('classes','/classes','book'),('subjects','/subjects','layers'),('timetable','/timetable','calendar'),('attendance','/attendance','clock'),('sattend','/student-attendance','usercheck'),('reports','/reports','activity'),('leave','/leave','send'),('map','/map','map'),('settings','/settings','settings'),('audit','/audit','shield')] %}
   <a href="{{ url }}" class="{{ 'on' if (path==url or (url!='/' and path.startswith(url))) }}">{{ icon(ic) }}<span>{{ nav[key] }}</span>
   {% if key=='teachers' and alerts.teachers %}<b class="cnt">{{ alerts.teachers }}</b>{% endif %}{% if key=='leave' and alerts.leave %}<b class="cnt">{{ alerts.leave }}</b>{% endif %}</a>
  {% endfor %}

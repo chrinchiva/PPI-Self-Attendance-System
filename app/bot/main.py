@@ -17,6 +17,7 @@ from ..logging_setup import setup as setup_logging
 from ..models import (Teacher, SessionSlot, ClassGroup, Subject, TeacherAttendance, Student, SessionSurvey,
                       LeaveRequest, Campus, TimetableEntry)
 from ..seed import seed
+from ..services import report_auto
 from ..services import (attendance as att, sessions as ss, studentatt as sa, leave, reminders, settings as cfgs, backup)
 from .i18n import tr, all_langs
 from .student import srouter
@@ -768,6 +769,15 @@ async def tick(bot: Bot):
     except Exception:
         log.exception("tick failed")
         return
+    try:
+        def auto():
+            with SessionLocal() as db:
+                return report_auto.run(db, datetime.now(config.tz).replace(tzinfo=None))
+        r = await asyncio.to_thread(auto)
+        if r:
+            log.info("automatic report: %s", r)
+    except Exception:
+        log.exception("automatic report failed")
     for m in msgs:
         kb = None
         if m["kind"] in ("before", "missing"):
@@ -795,8 +805,11 @@ async def heartbeat():
 
 async def nightly_backup():
     try:
-        out = await asyncio.to_thread(backup.backup_now)
-        log.info("backup done: %s", out)
+        def w():
+            with SessionLocal() as db:
+                return backup.backup_and_push(db)
+        out, pushed = await asyncio.to_thread(w)
+        log.info("backup done: %s; extra destinations: %s", out, pushed)
     except Exception:
         log.exception("backup failed")
 

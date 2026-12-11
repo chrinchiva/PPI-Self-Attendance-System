@@ -1,0 +1,14 @@
+# Synology: Container Manager -> Project -> Create -> point to this folder (or paste this file).
+services:
+  ppi-attendance:
+    build: .
+    container_name: ppi-attendance
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      TZ: Asia/Phnom_Penh
+      # BOT_TOKEN can also be pasted later in Settings -> About & Updates
+      # BOT_TOKEN: "123456789:AA..."
+    volumes:
+      - ./data:/data          # database, backups, logs, .env  (on Synology: /volume1/docker/ppi-attendance/data)

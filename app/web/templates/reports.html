@@ -1,0 +1,59 @@
+{% extends "base.html" %}{% from "_ui.html" import icon %}{% block h1 %}{{ nav.reports }}{% endblock %}{% block body %}
+<div class="tabs" style="margin-bottom:1rem"><a href="/reports?kind=teachers" class="{{ 'on' if kind=='teachers' }}">Teachers · teaching time</a><a href="/reports?kind=students" class="{{ 'on' if kind=='students' }}">Students · attendance</a></div>
+
+<div class="card" style="margin-bottom:1rem">
+<form method="get" id="rf" class="row" style="align-items:flex-end">
+<input type="hidden" name="kind" value="{{ kind }}">
+<label class="f">From<input type="date" class="inp" name="start" value="{{ c.start or '' }}"></label>
+<label class="f">To<input type="date" class="inp" name="end" value="{{ c.end or '' }}"></label>
+<div class="f">Quick range<div class="row" style="gap:.3rem">{% for k,l in [('today','Today'),('week','This week'),('lastweek','Last week'),('month','This month'),('lastmonth','Last month'),('all','All time')] %}<button class="btn s sm" name="range" value="{{ k }}" formnovalidate>{{ l }}</button>{% endfor %}</div></div>
+<label class="f">Faculty<select name="faculty_id" class="inp"><option value="0">All</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==c.faculty_id }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Teacher<select name="teacher_id" class="inp"><option value="0">All</option>{% for x in teachers %}<option value="{{ x.id }}" {{ 'selected' if x.id==c.teacher_id }}>{{ x.name }}</option>{% endfor %}</select></label>
+<label class="f">Class<select name="class_id" class="inp"><option value="0">All</option>{% for x in classes %}<option value="{{ x.id }}" {{ 'selected' if x.id==c.class_id }}>{{ class_label(x) }}</option>{% endfor %}</select></label>
+<label class="f">Subject / lecture<select name="subject_id" class="inp"><option value="0">All</option>{% for x in subjects %}<option value="{{ x.id }}" {{ 'selected' if x.id==c.subject_id }}>{{ x.faculty.name_en }} · {{ 'Y'~x.year if x.year else 'All yrs' }} · {{ x.name }}</option>{% endfor %}</select></label>
+{% if kind=='students' %}<label class="f">Year<select name="year" class="inp"><option value="0">All</option>{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==c.year }}>Year {{ n }}</option>{% endfor %}</select></label>
+<label class="f">Group by<select name="by" class="inp">{% for k,l in stu_by.items() %}<option value="{{ k }}" {{ 'selected' if k==c.by }}>{{ l }}</option>{% endfor %}</select></label>
+<label class="f">Sort<select name="sort" class="inp"><option value="name" {{ 'selected' if c.sort=='name' }}>Name</option><option value="pct" {{ 'selected' if c.sort=='pct' }}>Lowest attendance %</option><option value="absent" {{ 'selected' if c.sort=='absent' }}>Most absent</option></select></label>
+{% else %}<label class="f">Show as<select name="group" class="inp">{% for k,l in groups.items() %}<option value="{{ k }}" {{ 'selected' if k==c.group }}>{{ l }}</option>{% endfor %}</select></label>
+<label class="f">Sort<select name="sort" class="inp"><option value="name" {{ 'selected' if c.sort=='name' }}>Name</option><option value="hours" {{ 'selected' if c.sort=='hours' }}>Most hours</option><option value="sessions" {{ 'selected' if c.sort=='sessions' }}>Most sessions</option><option value="late" {{ 'selected' if c.sort=='late' }}>Most late</option></select></label>{% endif %}
+<button class="btn">Show report</button></form></div>
+
+<div class="card" style="margin-bottom:1rem"><div class="row" style="align-items:center">
+<b>{{ 'Export' }}:</b>
+<a class="btn s" href="/reports/export?fmt=xlsx&{{ qs }}">{{ icon('download') }} Excel</a>
+<a class="btn s" href="/reports/export?fmt=pdf&{{ qs }}">{{ icon('file') }} PDF</a>
+<span class="sp"></span>
+<form method="post" action="/reports/send" class="row" style="gap:.4rem">{% for k,v in q.items() if k not in ('fmt','both') %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<input type="hidden" name="kind" value="{{ kind }}"><select name="fmt" class="inp"><option value="pdf">PDF</option><option value="xlsx">Excel</option></select>
+<label style="display:flex;gap:.3rem;align-items:center"><input type="checkbox" name="both" value="1"> both</label>
+<button class="btn" {{ 'disabled' if not admins }}>{{ icon('send') }} Send to admin on Telegram</button></form></div>
+<div style="color:var(--muted);font-size:.85rem;margin-top:.5rem">{% if admins %}Sends to: {{ admins|map(attribute=0)|join(', ') }}{% else %}No approved admin has joined the Telegram bot yet (Teachers → set role Admin → they join the bot).{% endif %} · Period: <b>{{ c.start or 'start' }} → {{ c.end or 'end' }}</b></div></div>
+
+{% if kind=='teachers' %}
+<div class="grid g4" style="margin-bottom:1rem">
+ <div class="card"><div class="muted">Total teaching time</div><div style="font-size:1.8rem;font-weight:700">{{ tot.hm }} <small>h</small></div><small>{{ tot.hours }} h decimal · {{ tot.minutes }} min</small></div>
+ <div class="card"><div class="muted">Sessions</div><div style="font-size:1.8rem;font-weight:700">{{ tot.sessions }}</div><small>= {{ tot.periods }} periods of {{ cfg.period_min }} min</small></div>
+ <div class="card"><div class="muted">Late sessions</div><div style="font-size:1.8rem;font-weight:700;color:var(--warn)">{{ tot.late }}</div></div>
+ <div class="card"><div class="muted">No check-out</div><div style="font-size:1.8rem;font-weight:700;color:{{ 'var(--danger)' if tot.open else 'var(--ok)' }}">{{ tot.open }}</div></div></div>
+<div class="card" style="margin-bottom:1rem"><div class="row"><label class="f">Search<span class="search"><input class="inp" data-search="rt" placeholder="Teacher, faculty…"></span></label><span class="chip" data-found="rt"></span></div></div>
+<div class="card scroll"><table class="tbl sortable" id="rt"><thead><tr><th>Teacher</th><th>ID</th><th>Faculty</th><th>Period</th><th>Sessions</th><th>Hours</th><th>h:mm</th><th>Periods</th><th>Late</th><th>No out</th></tr></thead><tbody>
+{% for a in summ %}<tr><td><b>{{ a.teacher }}</b></td><td>{{ a.code }}</td><td>{{ a.faculty }}</td><td>{{ a.bucket }}</td><td>{{ a.sessions }}</td><td data-v="{{ a.minutes }}">{{ a.hours }}</td><td data-v="{{ a.minutes }}">{{ a.hm }}</td><td>{{ a.periods }}</td><td>{{ a.late }}{% if a.late_min %} <small>({{ a.late_min }} min)</small>{% endif %}</td><td>{% if a.open %}<span class="badge b-danger">{{ a.open }}</span>{% else %}0{% endif %}</td></tr>
+{% else %}<tr><td colspan="10" class="empty">No teaching records in this period.</td></tr>{% endfor %}
+{% if summ %}<tr class="total" style="font-weight:700;background:var(--bg-2,#eef2fb)"><td colspan="4">TOTAL</td><td>{{ tot.sessions }}</td><td>{{ tot.hours }}</td><td>{{ tot.hm }}</td><td>{{ tot.periods }}</td><td>{{ tot.late }}</td><td>{{ tot.open }}</td></tr>{% endif %}</tbody></table></div>
+
+<details class="card" style="margin-top:1rem"><summary><b>Calculation & automatic sending</b> <small style="color:var(--muted)">(how teaching time is counted)</small></summary>
+<form method="post" action="/reports/settings" class="row" style="margin-top:.8rem;align-items:flex-end">
+<label class="f" style="min-width:300px">Count teaching time as<select name="basis" class="inp">{% for k,l in bases.items() %}<option value="{{ k }}" {{ 'selected' if k==cfg.basis }}>{{ l }}</option>{% endfor %}</select></label>
+<label class="f">Ignore sessions shorter than (min)<input class="inp" type="number" name="min_minutes" value="{{ cfg.min_minutes }}" min="0" style="width:110px"></label>
+<label class="f">1 teaching period = (min)<input class="inp" type="number" name="period_min" value="{{ cfg.period_min }}" min="1" style="width:110px"></label>
+<label class="f">Auto-send to admins<select name="auto" class="inp"><option value="off" {{ 'selected' if auto=='off' }}>Off</option><option value="weekly" {{ 'selected' if auto=='weekly' }}>Every Monday (last week)</option><option value="monthly" {{ 'selected' if auto=='monthly' }}>1st of month (last month)</option></select></label>
+<button class="btn">Save</button></form>
+<p style="color:var(--muted);font-size:.85rem;margin-top:.6rem">Auto-send needs the bot to be running; it sends the teacher PDF + Excel at about 08:00. Sessions still open (no check-out) count 0 and are flagged.</p></details>
+
+{% else %}
+<div class="card" style="margin-bottom:1rem"><div class="row"><label class="f">Search<span class="search"><input class="inp" data-search="rs" placeholder="Name, ID, class…"></span></label><span class="chip" data-found="rs"></span><span style="color:var(--muted)">{{ n }} attendance records · % = (present+late) / (sessions − permission)</span></div></div>
+<div class="card scroll"><table class="tbl sortable" id="rs"><thead><tr><th>{{ stu_by[c.by].replace('Per ','')|title }}</th><th>ID</th><th>Class</th><th>Sessions</th><th>Present</th><th>Late</th><th>Absent</th><th>Permission</th><th>Attend %</th></tr></thead><tbody>
+{% for a in summ %}<tr><td><b>{{ a.label }}</b></td><td>{{ a.code }}</td><td>{{ a.class }}</td><td>{{ a.total }}</td><td>{{ a.present }}</td><td>{{ a.late }}</td><td>{{ a.absent }}</td><td>{{ a.permission }}</td>
+<td style="min-width:150px">{% if a.pct is not none %}<div class="bar" style="--c:{{ 'var(--ok)' if a.pct>=85 else ('var(--warn)' if a.pct>=70 else 'var(--danger)') }}"><i style="width:{{ a.pct }}%"></i></div><small data-v="{{ a.pct }}">{{ a.pct }}%</small>{% else %}<small>—</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="empty">No student attendance in this period.</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}{% endblock %}

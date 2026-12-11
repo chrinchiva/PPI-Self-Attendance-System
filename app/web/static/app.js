@@ -35,12 +35,18 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(document.querySelector('.tabs')) showTab((location.hash||'').slice(1)||document.querySelector('.tabs a[data-tab]')?.dataset.tab);
   // clock
   const ck=document.getElementById('clock'); if(ck){const t=()=>ck.textContent=new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});t();setInterval(t,1000)}
+  // click-to-sort on <table class="sortable">
+  document.querySelectorAll('table.sortable').forEach(t=>{t.querySelectorAll('thead th').forEach((th,i)=>{th.style.cursor='pointer';th.title='Click to sort';
+    th.addEventListener('click',()=>{const dir=th.dataset.dir==='asc'?'desc':'asc';t.querySelectorAll('thead th').forEach(x=>delete x.dataset.dir);th.dataset.dir=dir;
+      const rows=[...t.tBodies[0].rows].filter(r=>!r.classList.contains('total'));const tot=[...t.tBodies[0].rows].filter(r=>r.classList.contains('total'));
+      const val=r=>{const c=r.cells[i].dataset.v??r.cells[i].textContent.trim();const n=parseFloat(c.replace(/[:%]/g,''));return isNaN(n)||/[a-zA-Z\u1780-\u17ff]/.test(c)?c.toLowerCase():n};
+      rows.sort((a,b)=>{const x=val(a),y=val(b);return (x>y?1:x<y?-1:0)*(dir==='asc'?1:-1)});rows.forEach(r=>t.tBodies[0].appendChild(r));tot.forEach(r=>t.tBodies[0].appendChild(r))})})});
   // live table search: <input data-search="tableId">
   document.querySelectorAll('[data-search]').forEach(inp=>{
     const tbl=document.getElementById(inp.dataset.search); if(!tbl)return;
     const cnt=document.querySelector('[data-found="'+inp.dataset.search+'"]');
     const run=()=>{const q=inp.value.trim().toLowerCase();let n=0;
-      tbl.querySelectorAll('tbody tr').forEach(tr=>{if(tr.querySelector('td.empty')){return}const ok=!q||tr.textContent.toLowerCase().includes(q);tr.style.display=ok?'':'none';if(ok)n++});
+      tbl.querySelectorAll('tbody tr').forEach(tr=>{if(tr.querySelector('td.empty')||tr.classList.contains('total')){return}const ok=!q||tr.textContent.toLowerCase().includes(q);tr.style.display=ok?'':'none';if(ok)n++});
       if(cnt)cnt.textContent=n+' shown'};
     inp.addEventListener('input',run);run()});
   // bot status chip on every page

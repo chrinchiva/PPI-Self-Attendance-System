@@ -27,7 +27,7 @@ from ..services import sessions as ss, settings as cfgs, studentatt as sa, leave
 from datetime import timezone
 from ..version import VERSION
 from .. import paths
-from ..services import updates as upd
+from ..services import updates as upd, reports as rp, telegram_send as tgs
 from .i18n import NAV
 from .security import hash_password, verify_password
 
@@ -868,7 +868,7 @@ def settings_page(request: Request, user: User = Depends(need_user), db: Session
                   holidays=db.scalars(select(Holiday).order_by(Holiday.day)).all(), backups=backup.list_backups(),
                   repo=upd.get_repo(db), auto_upd=cfgs.get_text(db, "update_auto", "1") == "1", upd_cache=upd.cached(db),
                   token_set=bool(config.bot_token), data_dir=str(paths.DATA_DIR), frozen=paths.FROZEN,
-                  custom_logo=_logo_file() is not None)
+                  custom_logo=_logo_file() is not None, dest=backup.dest_cfg(db))
 
 
 @app.post("/settings/rules")
@@ -938,10 +938,42 @@ def holiday_delete(hid: int, user: User = Depends(need_user), db: Session = Depe
 
 @app.post("/settings/backup/now")
 def backup_now(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
-    out = backup.backup_now()
+    out, pushed = backup.backup_and_push(db)
     audit(db, user, "backup", "system", None, out or "failed")
     db.commit()
-    flash(request, f"Backup created: {os.path.basename(out)}" if out else "Backup only works with the SQLite database", not out)
+    bad = [f"{n}: {m}" for n, ok, m in pushed if not ok]
+    if not out:
+        flash(request, "Backup only works with the SQLite database", True)
+    elif bad:
+        flash(request, f"Backup created, but copy failed - " + "; ".join(bad), True)
+    else:
+        flash(request, f"Backup created: {os.path.basename(out)}" + (f" · copied to {len(pushed)} extra destination(s)" if pushed else ""))
+    return go("/settings#backup")
+
+
+@app.post("/settings/backup/destinations")
+def backup_dest_save(request: Request, folder_on: str = Form(""), folder: str = Form(""), dav_on: str = Form(""),
+                     dav_url: str = Form(""), dav_user: str = Form(""), dav_pass: str = Form(""), keep: int = Form(30),
+                     user: User = Depends(need_user), db: Session = Depends(get_db)):
+    cfgs.set_text(db, "backup_folder_on", "1" if folder_on else "0")
+    cfgs.set_text(db, "backup_folder", folder.strip().strip('"'))
+    cfgs.set_text(db, "backup_webdav_on", "1" if dav_on else "0")
+    cfgs.set_text(db, "backup_webdav_url", dav_url.strip())
+    cfgs.set_text(db, "backup_webdav_user", dav_user.strip())
+    cfgs.set_text(db, "backup_keep", str(max(1, min(keep, 365))))
+    if dav_pass:
+        paths.write_env("WEBDAV_PASSWORD", dav_pass)  # password lives in .env, never in the database or logs
+    audit(db, user, "update", "settings", None, "backup destinations")
+    db.commit()
+    flash(request, "Backup destinations saved")
+    return go("/settings#backup")
+
+
+@app.post("/settings/backup/test")
+def backup_dest_test(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    res = backup.test_destinations(db)
+    bad = [f"{n}: {m}" for n, ok, m in res if not ok]
+    flash(request, ("Test failed - " + "; ".join(bad)) if bad else "Test OK: " + ", ".join(n for n, _, _ in res), bool(bad))
     return go("/settings#backup")
 
 
@@ -1033,3 +1065,118 @@ def bot_token_save(request: Request, token: str = Form(), user: User = Depends(n
     db.commit()
     flash(request, "Bot token saved. The bot connects within ~30 seconds (installed app) - otherwise restart the bot.")
     return go("/settings#about")
+
+
+# ---------------- reports ----------------
+def _report_ctx(db: Session, q: dict) -> dict:
+    """Shared by the page, exports and Telegram send. q = query/form values."""
+    today = datetime.now(config.tz).date() if hasattr(config, "tz") else date.today()
+    start, end = rp.parse_date(q.get("start")), rp.parse_date(q.get("end"))
+    if q.get("range"):
+        start, end = rp.quick_range(q["range"], today)
+    elif "start" not in q and "end" not in q:
+        start, end = rp.quick_range("month", today)
+    g = lambda k: int(q.get(k) or 0) if str(q.get(k) or "0").lstrip("-").isdigit() else 0
+    return dict(start=start, end=end, today=today, teacher_id=g("teacher_id"), faculty_id=g("faculty_id"), class_id=g("class_id"),
+                subject_id=g("subject_id"), year=g("year"), group=q.get("group") if q.get("group") in rp.GROUPS else "total",
+                by=q.get("by") if q.get("by") in rp.STU_BY else "student", sort=q.get("sort") or "name")
+
+
+def _period_text(c: dict) -> str:
+    if not c["start"] and not c["end"]:
+        return "All time"
+    return f"{c['start'] or '…'} → {c['end'] or '…'}"
+
+
+def _teacher_report(db: Session, c: dict):
+    cfg = rp.ReportCfg.load(db)
+    rows = rp.teacher_rows(db, c["start"], c["end"], cfg, c["teacher_id"], c["faculty_id"], c["class_id"], c["subject_id"])
+    summ = rp.sort_summary(rp.teacher_summary(rows, c["group"], cfg), c["sort"])
+    return cfg, rows, summ, rp.totals(summ, cfg)
+
+
+def _student_report(db: Session, c: dict):
+    rows = rp.student_rows(db, c["start"], c["end"], c["class_id"], c["faculty_id"], c["year"], c["subject_id"], c["teacher_id"])
+    summ = rp.sort_student(rp.student_summary(rows, c["by"]), c["sort"] if c["sort"] in ("pct", "absent", "name") else "name")
+    return rows, summ
+
+
+def _build_files(db: Session, kind: str, fmt: str, c: dict) -> tuple[str, bytes, str]:
+    """-> (filename, bytes, media_type)"""
+    per = _period_text(c)
+    stamp = f"{c['start'] or 'all'}_{c['end'] or 'all'}"
+    if kind == "teachers":
+        cfg, rows, summ, tot = _teacher_report(db, c)
+        title, sub = "Teacher teaching-time report", f"{per} · {rp.GROUPS[c['group']]}"
+        if fmt == "pdf":
+            return f"teacher_report_{stamp}.pdf", rp.teacher_pdf(summ, tot, title, sub, cfg), "application/pdf"
+        return (f"teacher_report_{stamp}.xlsx", rp.teacher_xlsx(rows, summ, tot, title, sub, cfg),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    rows, summ = _student_report(db, c)
+    title, sub = "Student attendance report", f"{per} · {rp.STU_BY[c['by']]}"
+    if fmt == "pdf":
+        return f"student_report_{stamp}.pdf", rp.student_pdf(summ, c["by"], title, sub), "application/pdf"
+    return (f"student_report_{stamp}.xlsx", rp.student_xlsx(rows, summ, c["by"], title, sub),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/reports")
+def reports_page(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    q = dict(request.query_params)
+    kind = q.get("kind", "teachers")
+    c = _report_ctx(db, q)
+    ctx = dict(kind=kind, c=c, q=q, cfg=rp.ReportCfg.load(db), bases=rp.BASES, groups=rp.GROUPS, stu_by=rp.STU_BY,
+               teachers=db.scalars(select(Teacher).order_by(Teacher.name)).all(), faculties=db.scalars(select(Faculty)).all(),
+               classes=db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)).all(),
+               subjects=db.scalars(select(Subject).order_by(Subject.faculty_id, Subject.year, Subject.name)).all(),
+               years=YEARS, admins=tgs.admin_chat_ids(db), auto=cfgs.get_text(db, "report_auto", "off"),
+               qs=request.url.query)
+    if kind == "students":
+        rows, summ = _student_report(db, c)
+        ctx.update(rows=rows, summ=summ, n=len(rows))
+    else:
+        cfg, rows, summ, tot = _teacher_report(db, c)
+        ctx.update(rows=rows, summ=summ, tot=tot, n=len(rows))
+    return render(request, "reports.html", user, db, **ctx)
+
+
+@app.get("/reports/export")
+def reports_export(request: Request, fmt: str = "xlsx", kind: str = "teachers", user: User = Depends(need_user),
+                   db: Session = Depends(get_db)):
+    c = _report_ctx(db, dict(request.query_params))
+    name, data, mt = _build_files(db, kind, "pdf" if fmt == "pdf" else "xlsx", c)
+    audit(db, user, "export", "report", None, name)
+    db.commit()
+    return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/reports/send")
+async def reports_send(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = dict(await request.form())
+    kind = form.get("kind", "teachers")
+    c = _report_ctx(db, form)
+    files = []
+    for fmt in (["pdf", "xlsx"] if form.get("both") else [form.get("fmt", "pdf")]):
+        n, d, _ = _build_files(db, kind, fmt, c)
+        files.append((n, d))
+    caption = f"{'Teacher teaching-time' if kind == 'teachers' else 'Student attendance'} report\n{_period_text(c)}"
+    res = tgs.send_to_admins(db, files, caption)
+    ok = [r for r in res if r[1]]
+    audit(db, user, "send_report", "telegram", None, f"{len(ok)}/{len(res)} ok")
+    db.commit()
+    if ok and len(ok) == len(res):
+        flash(request, "Report sent to " + ", ".join(sorted({r[0] for r in ok})) + " on Telegram")
+    else:
+        flash(request, "Telegram: " + "; ".join(f"{r[0]}: {r[2]}" for r in res if not r[1]), True)
+    return go("/reports?" + "&".join(f"{k}={v}" for k, v in form.items() if k not in ("fmt", "both") and v != ""))
+
+
+@app.post("/reports/settings")
+def reports_settings(request: Request, basis: str = Form("capped"), min_minutes: int = Form(0), period_min: int = Form(90),
+                     auto: str = Form("off"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    rp.save_cfg(db, basis, min_minutes, period_min)
+    cfgs.set_text(db, "report_auto", auto if auto in ("off", "weekly", "monthly") else "off")
+    audit(db, user, "update", "settings", None, "report calculation")
+    db.commit()
+    flash(request, "Report settings saved")
+    return go(request.headers.get("referer") or "/reports")

@@ -6,3 +6,5 @@ NAV = {
         "timetable": "កាលវិភាគ", "attendance": "វត្តមានគ្រូ", "settings": "ការកំណត់", "audit": "កំណត់ហេតុ",
         "logout": "ចាកចេញ"},
 }
+NAV["en"]["reports"] = "Reports"
+NAV["km"]["reports"] = "របាយការណ៍"

@@ -22,7 +22,8 @@ from .config import config  # noqa: E402
 from .logging_setup import setup as setup_logging  # noqa: E402
 from .version import VERSION  # noqa: E402
 
-HOST = os.getenv("HOST", "127.0.0.1")
+HEADLESS = os.getenv("PPI_HEADLESS") == "1"  # Docker / NAS: no browser, no tray, listen on the network
+HOST = os.getenv("HOST", "0.0.0.0" if HEADLESS else "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
 URL = f"http://127.0.0.1:{PORT}"
 log = logging.getLogger("ppi.launcher")
@@ -95,11 +96,15 @@ def tray():
 def main():
     setup_logging("app")
     if port_in_use():  # already running -> just open it
-        webbrowser.open(URL)
+        if not HEADLESS:
+            webbrowser.open(URL)
         return
     log.info("PPI Attendance %s starting, data in %s", VERSION, paths.DATA_ROOT)
     threading.Thread(target=run_web, daemon=True, name="web").start()
     threading.Thread(target=run_bot, daemon=True, name="bot").start()
+    if HEADLESS:
+        _stop.wait()
+        return
     if wait_ready():
         webbrowser.open(URL)
     if not tray():

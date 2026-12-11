@@ -5,7 +5,7 @@ import os
 root = os.path.abspath(os.getcwd())
 hidden = (collect_submodules("app") + collect_submodules("uvicorn") + collect_submodules("aiogram")
           + collect_submodules("apscheduler") + collect_submodules("sqlalchemy.dialects.sqlite")
-          + ["pystray._win32", "multipart", "python_multipart", "tzdata"])
+          + collect_submodules("fpdf") + ["uharfbuzz", "pystray._win32", "multipart", "python_multipart", "tzdata"])
 datas = [(os.path.join(root, "app", "web", "templates"), "app/web/templates"),
          (os.path.join(root, "app", "web", "static"), "app/web/static")]
 datas += collect_data_files("tzdata") + collect_data_files("segno")

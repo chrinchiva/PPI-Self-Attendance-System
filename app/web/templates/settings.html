@@ -39,8 +39,18 @@
 {% if custom_logo %}<form method="post" action="/settings/logo/reset" style="margin-top:.4rem"><button class="btn s sm">Use default logo</button></form>{% endif %}</div>
 <div><b>Status colors (fixed so meaning is always the same)</b><div class="row" style="margin-top:.5rem">{{ badge('open') }} {{ badge('late') }} {{ badge('missing') }} {{ badge('leave') }} {{ badge('pending') }} {{ badge('closed') }}</div></div></div></section>
 
-<section class="pane" id="backup"><div class="card"><h2>Backups</h2><p style="color:var(--muted)">Automatic nightly backup at 02:00 (while the bot is running); last 30 kept in <span class="kbd">data/backups</span>. Copy that folder to Google Drive / Synology (automatic upload comes in the next milestone).</p>
-<form method="post" action="/settings/backup/now"><button class="btn">{{ icon('download') }} Backup now</button></form>
+<section class="pane" id="backup"><div class="card"><h2>Backups &amp; storage</h2>
+<p style="color:var(--muted)">A backup is made every night at 02:00 (while the bot is running) and when you press "Backup now". It is always kept on this computer (<span class="kbd">{{ data_dir }}\backups</span>). You can also copy it automatically to the places below.</p>
+<form method="post" action="/settings/backup/destinations" class="card" style="background:var(--bg-2,transparent)">
+<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="folder_on" value="1" {{ 'checked' if dest.folder_on }}> <b>Another folder</b> <small style="color:var(--muted)">- Synology NAS drive, Google Drive for desktop, USB disk</small></label>
+<div class="row" style="margin:.4rem 0 1rem 1.6rem"><label class="f" style="min-width:380px">Folder path<input class="inp" name="folder" value="{{ dest.folder }}" placeholder="Z:\PPI-Backups   or   \\NAS\PPI-Backups   or   G:\My Drive\PPI-Backups"></label></div>
+<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="dav_on" value="1" {{ 'checked' if dest.dav_on }}> <b>Synology WebDAV</b> <small style="color:var(--muted)">- upload over the network without mapping a drive (install "WebDAV Server" on the NAS)</small></label>
+<div class="row" style="margin:.4rem 0 1rem 1.6rem"><label class="f" style="min-width:320px">WebDAV URL<input class="inp" name="dav_url" value="{{ dest.dav_url }}" placeholder="https://nas.local:5006/PPI-Backups"></label>
+<label class="f">User<input class="inp" name="dav_user" value="{{ dest.dav_user }}" autocomplete="off"></label>
+<label class="f">Password {% if dest.dav_pass_set %}<small>(saved - leave empty to keep)</small>{% endif %}<input class="inp" type="password" name="dav_pass" autocomplete="new-password"></label></div>
+<div class="row" style="align-items:flex-end"><label class="f">Keep last (copies)<input class="inp" type="number" name="keep" value="{{ dest.keep }}" min="1" max="365" style="width:100px"></label><button class="btn">Save destinations</button></div></form>
+<div class="row" style="margin-top:.8rem"><form method="post" action="/settings/backup/test"><button class="btn s">Test destinations</button></form>
+<form method="post" action="/settings/backup/now"><button class="btn">{{ icon('download') }} Backup now</button></form></div>
 <table class="tbl" style="margin-top:1rem"><thead><tr><th>File</th><th>Size</th><th>Created</th></tr></thead><tbody>
 {% for f,sz,at in backups %}<tr><td><a href="/backups/{{ f }}">{{ f }}</a></td><td>{{ (sz/1024)|round|int }} KB</td><td>{{ at }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No backups yet.</td></tr>{% endfor %}</tbody></table></div></section>
 

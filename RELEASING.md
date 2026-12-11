@@ -28,7 +28,7 @@
    Download the installer from there and run it: it closes the app, upgrades and keeps all data.
 
 ## Build locally instead
-Install Python 3.11+ and Inno Setup 6 on Windows, then double-click `build_windows.bat`.
+Install Python 3.10+ on Windows, then double-click `build_windows.bat` (it downloads Inno Setup automatically if missing).
 Output: `dist-installer\PPI-Attendance-Setup-<version>.exe`.
 
 ## Notes

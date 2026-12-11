@@ -1,18 +1,34 @@
 @echo off
-REM Build the installer on your own Windows PC (needs Python 3.11+ and Inno Setup 6 from jrsoftware.org).
+setlocal EnableExtensions
+title PPI Attendance - Build Windows installer
 cd /d "%~dp0"
-if not exist venv py -m venv venv
-call venv\Scripts\activate
-pip install -r requirements-build.txt || goto :err
-for /f "tokens=2 delims==" %%v in ('findstr /b "VERSION" app\version.py') do set V=%%~v
-set V=%V: =%
-pyinstaller packaging\ppi_attendance.spec --noconfirm || goto :err
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=%V% packaging\installer.iss || goto :err
+set "PY="
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY where python >nul 2>nul && set "PY=python"
+if not defined PY goto :nopython
+if not exist .venv-build\Scripts\python.exe (
+  echo Creating the .venv-build folder ...
+  %PY% -m venv .venv-build || goto :fail
+)
+.venv-build\Scripts\python.exe -m pip install --disable-pip-version-check -q -r requirements-dev.txt || goto :fail
+.venv-build\Scripts\python.exe build_windows.py %*
+set "RC=%ERRORLEVEL%"
 echo.
-echo Done: dist-installer\PPI-Attendance-Setup-%V%.exe
+if not "%RC%"=="0" echo Finished with exit code %RC% - read the messages above.
 pause
-exit /b 0
-:err
-echo BUILD FAILED
+exit /b %RC%
+
+:fail
+echo.
+echo Setting up the Python packages failed - check your internet connection and read the lines above.
+pause
+exit /b 1
+
+:nopython
+echo.
+echo Python 3.10 or newer was not found.
+echo Install it from https://www.python.org/downloads/windows/
+echo and tick "Add python.exe to PATH" on the first page, then run this file again.
+echo.
 pause
 exit /b 1

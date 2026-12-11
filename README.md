@@ -59,3 +59,9 @@ Start menu / desktop icon -> the dashboard opens in your browser and a tray icon
 the Telegram bot running; right-click it for *Open dashboard / Check for updates / Quit*.
 First run: sign in `admin / ChangeMe123`, then **Settings -> About & Updates**: paste the Telegram bot token and your GitHub repository.
 See `RELEASING.md` to build and publish versions.
+
+## v3.3 - Reports, storage options
+- **Reports** (sidebar): *Teachers* = teaching time per teacher with date range (today / week / month / all / custom), grouping (total / day / week / month), filters (faculty, teacher, class, subject) and sorting. *Students* = attendance per student, lecture (subject), teacher, month or class, with attendance %.
+- Export **Excel** or **PDF** (Khmer + English), or **Send to admin on Telegram** (admins = teachers with role Admin who joined the bot). Optional automatic weekly/monthly send (Reports -> Calculation & automatic sending).
+- Teaching time is **settable**: scheduled window only (late deducted, overtime not counted - default), actual check-in..out, or full scheduled length; minimum minutes; "1 period = N minutes".
+- **Backup destinations** (Settings -> Backup): local (always), another folder (Synology drive, Google Drive for desktop, USB) and Synology WebDAV. See `deploy/WHERE_TO_RUN.md` (PC vs NAS) and `Dockerfile` / `docker-compose.yml` to run on a Synology NAS.
