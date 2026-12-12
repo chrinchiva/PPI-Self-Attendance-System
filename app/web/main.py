@@ -27,7 +27,7 @@ from ..services import sessions as ss, settings as cfgs, studentatt as sa, leave
 from datetime import timezone
 from ..version import VERSION
 from .. import paths
-from ..services import updates as upd, reports as rp, telegram_send as tgs
+from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
 from .i18n import NAV
 from .security import hash_password, verify_password
 
@@ -351,9 +351,16 @@ def teacher_edit_page(request: Request, tid: int, user: User = Depends(need_user
 
 @app.post("/teachers/{tid}")
 def teacher_edit(request: Request, tid: int, name: str = Form(), faculty_id: int = Form(), phone: str = Form(""),
-                 role: str = Form("teacher"), lang: str = Form("km"), user: User = Depends(need_user),
-                 db: Session = Depends(get_db)):
+                 role: str = Form("teacher"), lang: str = Form("km"), teacher_code: str = Form(""),
+                 user: User = Depends(need_user), db: Session = Depends(get_db)):
     t = db.get(Teacher, tid)
+    if not t:
+        return go("/teachers")
+    code = teacher_code.strip() or t.teacher_code
+    if db.scalar(select(Teacher).where(Teacher.teacher_code == code, Teacher.id != tid)):
+        flash(request, f"Teacher ID {code} is already used by another teacher", True)
+        return go(f"/teachers/{tid}")
+    t.teacher_code = code
     t.name, t.faculty_id, t.phone, t.lang = name, faculty_id, phone or None, ("en" if lang == "en" else "km")
     t.role = role if role in ("teacher", "head", "admin") else "teacher"
     audit(db, user, "update", "teacher", tid, f"{name} role={t.role}")
@@ -411,9 +418,13 @@ def class_add(request: Request, name: str = Form(), faculty_id: int = Form(), ye
 
 @app.post("/classes/{cid}/update")
 def class_update(request: Request, cid: int, name: str = Form(), year: int = Form(), shift: str = Form(),
-                 user: User = Depends(need_user), db: Session = Depends(get_db)):
+                 faculty_id: int = Form(0), user: User = Depends(need_user), db: Session = Depends(get_db)):
     c = db.get(ClassGroup, cid)
+    if not c:
+        return go("/classes")
     c.name, c.year, c.shift = name.strip(), max(1, min(year, 6)), shift
+    if faculty_id and db.get(Faculty, faculty_id):
+        c.faculty_id = faculty_id
     audit(db, user, "update", "class", cid, f"{name} year {c.year}")
     db.commit()
     flash(request, "Class saved")
@@ -427,7 +438,7 @@ def class_detail(request: Request, cid: int, user: User = Depends(need_user), db
         return go("/classes")
     st = db.scalars(select(Student).where(Student.class_id == cid).order_by(Student.student_code)).all()
     return render(request, "class_detail.html", user, db, c=c, students=st, pct=sa.student_percentages(db, cid),
-                  years=YEARS, bot_username=bot_username(db))
+                  years=YEARS, bot_username=bot_username(db), faculties=db.scalars(select(Faculty)).all())
 
 
 def _qr_svg(url: str, scale: int = 5) -> str:
@@ -513,18 +524,6 @@ async def student_import(request: Request, cid: int, file: UploadFile = File(), 
     return go(f"/classes/{cid}")
 
 
-@app.post("/students/{sid}/delete")
-def student_delete(sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
-    s = db.get(Student, sid)
-    cid = s.class_id
-    audit(db, user, "delete", "student", sid, s.name)
-    for m in db.scalars(select(StudentAttendance).where(StudentAttendance.student_id == sid)):
-        db.delete(m)
-    db.delete(s)
-    db.commit()
-    return go(f"/classes/{cid}")
-
-
 # ---------------- subjects ----------------
 @app.get("/subjects")
 def subjects_page(request: Request, faculty: int = 0, year: int = -1, user: User = Depends(need_user), db: Session = Depends(get_db)):
@@ -557,17 +556,6 @@ def subject_update(request: Request, sid: int, name: str = Form(), year: int = F
     audit(db, user, "update", "subject", sid, f"{sj.name} year {sj.year}")
     db.commit()
     return go(request.headers.get("referer") or "/subjects")
-
-
-@app.post("/subjects/{sid}/delete")
-def subject_delete(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
-    if db.scalar(select(TimetableEntry).where(TimetableEntry.subject_id == sid)) or \
-            db.scalar(select(TeacherAttendance).where(TeacherAttendance.subject_id == sid)):
-        flash(request, "Subject is used in timetable/attendance; cannot delete", True)
-    else:
-        db.delete(db.get(Subject, sid))
-        db.commit()
-    return go("/subjects")
 
 
 # ---------------- timetable (+ Excel in/out) ----------------
@@ -844,6 +832,134 @@ def leave_decide(request: Request, lid: int, decision: str = Form(), comment: st
     notify_telegram(t.telegram_id, f"📝 {l.date_from:%d %b}→{l.date_to:%d %b}: {mark}" + (f"\n{comment}" if comment else ""))
     flash(request, f"Leave {l.status}")
     return go("/leave")
+
+
+# ---------------- edit students / leave ----------------
+@app.get("/students/{sid}")
+def student_edit_page(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    if not st:
+        return go("/classes")
+    classes = db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)).all()
+    return render(request, "student_edit.html", user, db, s=st, classes=classes)
+
+
+@app.post("/students/{sid}")
+def student_edit(request: Request, sid: int, student_code: str = Form(), name: str = Form(), phone: str = Form(""),
+                 class_id: int = Form(), lang: str = Form("km"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    if not st:
+        return go("/classes")
+    code = student_code.strip()
+    if not code or not name.strip():
+        flash(request, "Student ID and name are required", True)
+        return go(f"/students/{sid}")
+    if db.scalar(select(Student).where(Student.student_code == code, Student.id != sid)):
+        flash(request, f"Student ID {code} is already used by another student", True)
+        return go(f"/students/{sid}")
+    if not db.get(ClassGroup, class_id):
+        flash(request, "Class not found", True)
+        return go(f"/students/{sid}")
+    before = f"{st.student_code} {st.name} class={st.class_id}"
+    st.student_code, st.name, st.phone = code, name.strip(), phone.strip() or None
+    st.class_id, st.lang = class_id, ("en" if lang == "en" else "km")
+    audit(db, user, "update", "student", sid, f"{before} -> {st.student_code} {st.name} class={st.class_id}")
+    db.commit()
+    flash(request, "Student saved")
+    return go(f"/classes/{st.class_id}")
+
+
+@app.get("/leave/{lid}/edit")
+def leave_edit_page(request: Request, lid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    l = db.get(LeaveRequest, lid)
+    if not l:
+        return go("/leave?status=all")
+    teachers = db.scalars(select(Teacher).order_by(Teacher.name)).all()
+    return render(request, "leave_edit.html", user, db, l=l, t=db.get(Teacher, l.teacher_id), teachers=teachers,
+                  kinds=lv.KINDS, statuses=["pending", "approved", "rejected", "cancelled"])
+
+
+@app.post("/leave/{lid}/edit")
+def leave_edit(request: Request, lid: int, kind: str = Form(), date_from: str = Form(), date_to: str = Form(),
+               reason: str = Form(""), status: str = Form(), comment: str = Form(""), substitute_id: int = Form(0),
+               user: User = Depends(need_user), db: Session = Depends(get_db)):
+    l = db.get(LeaveRequest, lid)
+    if not l:
+        return go("/leave?status=all")
+    try:
+        a, b = date.fromisoformat(date_from), date.fromisoformat(date_to)
+    except ValueError:
+        flash(request, "Invalid date", True)
+        return go(f"/leave/{lid}/edit")
+    if b < a:
+        flash(request, "End date is before start date", True)
+        return go(f"/leave/{lid}/edit")
+    if status not in ("pending", "approved", "rejected", "cancelled"):
+        status = l.status
+    before = f"{l.kind} {l.date_from}->{l.date_to} {l.status}"
+    if status != l.status and status in ("approved", "rejected"):
+        l.decided_by, l.decided_at = f"web:{user.username}", ss.now_local()
+    l.kind = kind if kind in lv.KINDS else "other"
+    l.date_from, l.date_to, l.status = a, b, status
+    l.reason, l.comment = reason.strip() or None, comment.strip() or None
+    l.substitute_id = substitute_id if substitute_id and db.get(Teacher, substitute_id) else None
+    audit(db, user, "update", "leave", lid, f"{before} -> {l.kind} {a}->{b} {status}")
+    db.commit()
+    flash(request, "Leave request saved")
+    return go("/leave?status=all")
+
+
+# ---------------- delete anything (confirm page -> backup -> delete with linked data) ----------------
+def _delete_back(db: Session, kind: str, obj) -> str:
+    return {"teacher": "/teachers", "class": "/classes", "subject": "/subjects", "leave": "/leave?status=all",
+            "campus": "/settings#campus",
+            "student": f"/classes/{getattr(obj, 'class_id', 0)}",
+            "attendance": f"/attendance?day={getattr(obj, 'day', '')}"}.get(kind, "/")
+
+
+def _delete_target(db: Session, kind: str, oid: int):
+    return db.get(purge.MODEL[kind], oid) if kind in purge.KINDS else None
+
+
+@app.get("/delete/{kind}/{oid}")
+def delete_confirm(request: Request, kind: str, oid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    obj = _delete_target(db, kind, oid)
+    if obj is None:
+        flash(request, "Already deleted or not found", True)
+        return go("/")
+    return render(request, "delete_confirm.html", user, db, kind=kind, oid=oid, what=purge.label(db, kind, obj),
+                  counts=purge.impact(db, kind, oid), block=purge.blocked(db, kind, oid), back=_delete_back(db, kind, obj))
+
+
+@app.post("/delete/{kind}/{oid}")
+def delete_do(request: Request, kind: str, oid: int, sure: str = Form(""), user: User = Depends(need_user),
+              db: Session = Depends(get_db)):
+    obj = _delete_target(db, kind, oid)
+    if obj is None:
+        flash(request, "Already deleted or not found", True)
+        return go("/")
+    back, what = _delete_back(db, kind, obj), purge.label(db, kind, obj)
+    reason = purge.blocked(db, kind, oid)
+    if reason:
+        flash(request, reason, True)
+        return go(back)
+    if sure != "1":
+        flash(request, "Tick the box to confirm the delete", True)
+        return go(f"/delete/{kind}/{oid}")
+    counts = purge.impact(db, kind, oid)
+    try:
+        bk = backup.backup_now(int(cfgs.get_text(db, "backup_keep", "30") or 30))
+    except Exception:
+        log.exception("backup before delete failed")
+        flash(request, "Could not make a backup first, so nothing was deleted. Check Settings → Backup.", True)
+        return go(back)
+    purge.delete(db, kind, oid)
+    detail = what + ("; also " + ", ".join(f"{v} {k}" for k, v in counts.items()) if counts else "")
+    audit(db, user, "delete", kind, oid, detail + (f"; backup {os.path.basename(bk)}" if bk else ""))
+    db.commit()
+    flash(request, f"Deleted {what}" + (f" (+ {sum(counts.values())} linked records)" if counts else "")
+          + (". A backup was made first." if bk else ""))
+    return go(back)
 
 
 # ---------------- map ----------------

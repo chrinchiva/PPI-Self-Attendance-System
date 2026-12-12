@@ -5,6 +5,6 @@
 <label class="f">End<input type="datetime-local" class="inp" name="end_time" value="{{ r.end_time.strftime('%Y-%m-%dT%H:%M') if r.end_time else '' }}"></label>
 <label class="f">Flags<input class="inp" name="flags" value="{{ r.flags }}"></label><label class="f">Note<input class="inp" name="note" value="{{ r.note or '' }}"></label>
 <label class="f">Reason for correction (required)<input class="inp" name="reason" required></label>
-<div class="row"><button class="btn">Save correction</button><a class="btn s" href="/attendance?day={{ r.day }}">Back</a></div></form>
+<div class="row"><button class="btn">Save correction</button><a class="btn s" href="/attendance?day={{ r.day }}">Back</a><span class="sp"></span><a class="btn d" href="/delete/attendance/{{ r.id }}">Delete record</a></div></form>
 <div class="card scroll" style="margin-top:1rem"><h2>Change history</h2><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody>
 {% for l in logs %}<tr><td>{{ l.at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ l.actor }}</td><td>{{ l.action }}</td><td>{{ l.detail }}</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

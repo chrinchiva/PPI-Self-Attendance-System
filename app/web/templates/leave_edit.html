@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block h1 %}Edit leave request{% endblock %}{% block body %}
+<p style="color:var(--muted)">{{ t.name if t }} · requested {{ l.created_at.strftime('%Y-%m-%d %H:%M') }}{% if l.decided_by %} · decided by {{ l.decided_by }}{% endif %}</p>
+<form method="post" class="card grid" style="max-width:560px">
+<label class="f">Type<select name="kind" class="inp">{% for k in kinds %}<option {{ 'selected' if k==l.kind }}>{{ k }}</option>{% endfor %}</select></label>
+<div class="row"><label class="f">From<input type="date" class="inp" name="date_from" value="{{ l.date_from }}" required></label>
+<label class="f">To<input type="date" class="inp" name="date_to" value="{{ l.date_to }}" required></label></div>
+<label class="f">Reason<input class="inp" name="reason" value="{{ l.reason or '' }}"></label>
+<label class="f">Status<select name="status" class="inp">{% for s in statuses %}<option {{ 'selected' if s==l.status }}>{{ s }}</option>{% endfor %}</select></label>
+<label class="f">Substitute teacher<select name="substitute_id" class="inp"><option value="0">- none -</option>{% for x in teachers if x.id != l.teacher_id %}<option value="{{ x.id }}" {{ 'selected' if x.id==l.substitute_id }}>{{ x.name }}</option>{% endfor %}</select></label>
+<label class="f">Comment<input class="inp" name="comment" value="{{ l.comment or '' }}"></label>
+<div class="row"><button class="btn">Save</button><a class="btn s" href="/leave?status=all">Back</a><span class="sp"></span><a class="btn d" href="/delete/leave/{{ l.id }}">Delete request</a></div></form>
+<p style="color:var(--muted);font-size:.85rem">Changing the status here does not send a Telegram message. Use Approve/Reject on the list for that.</p>{% endblock %}

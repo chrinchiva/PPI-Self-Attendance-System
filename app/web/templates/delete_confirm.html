@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% from "_ui.html" import icon %}{% block h1 %}Delete {{ kind }}{% endblock %}{% block body %}
+<div class="card" style="max-width:640px;border-left:4px solid var(--danger)">
+<h2 style="margin-top:0">Delete {{ what }}?</h2>
+{% if block %}<p><b>{{ block }}</b></p><div class="row"><a class="btn s" href="{{ back }}">Back</a></div>
+{% else %}
+{% if counts %}<p>This also deletes everything linked to it:</p>
+<ul>{% for k, v in counts.items() %}<li><b>{{ v }}</b> {{ k }}</li>{% endfor %}</ul>
+<p style="color:var(--muted)">Reports for past dates will no longer include these records.</p>
+{% else %}<p>Nothing else is linked to it.</p>{% endif %}
+<p style="color:var(--muted);font-size:.9rem">A backup of the whole database is made automatically before deleting
+(Settings → Backup). To undo, restore that backup.</p>
+<form method="post" action="/delete/{{ kind }}/{{ oid }}" class="grid" style="gap:.8rem">
+<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="sure" value="1" required> I understand this cannot be undone in the app</label>
+<div class="row"><button class="btn d">Delete{% if counts %} {{ counts.values()|sum + 1 }} records{% endif %}</button><a class="btn s" href="{{ back }}">Cancel</a></div></form>
+{% endif %}</div>{% endblock %}

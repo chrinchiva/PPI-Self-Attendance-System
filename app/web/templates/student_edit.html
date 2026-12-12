@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block h1 %}Edit student {{ s.student_code }}{% endblock %}{% block body %}
+<form method="post" class="card grid" style="max-width:520px">
+<label class="f">Student ID<input class="inp" name="student_code" value="{{ s.student_code }}" required></label>
+<label class="f">Full name<input class="inp" name="name" value="{{ s.name }}" required></label>
+<label class="f">Phone<input class="inp" name="phone" value="{{ s.phone or '' }}"></label>
+<label class="f">Class (move the student to another class)<select name="class_id" class="inp">{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id==s.class_id }}>{{ class_label(c) }}</option>{% endfor %}</select></label>
+<label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if s.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if s.lang=='en' }}>English</option></select></label>
+<div class="row"><button class="btn">Save</button><a class="btn s" href="/classes/{{ s.class_id }}">Back</a><span class="sp"></span><a class="btn d" href="/delete/student/{{ s.id }}">Delete student</a></div></form>
+<p style="color:var(--muted);font-size:.85rem">Moving a student keeps their past attendance marks under the old class.</p>{% endblock %}

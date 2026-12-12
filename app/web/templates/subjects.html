@@ -11,5 +11,5 @@
 {% for s in rows %}<tr><td>{{ s.faculty.name_en }}</td>
 <form method="post" action="/subjects/{{ s.id }}/update"><td><select name="year" class="inp" onchange="this.form.submit()"><option value="0" {{ 'selected' if s.year==0 }}>All years</option>{% for n in years %}<option value="{{ n }}" {{ 'selected' if n==s.year }}>Year {{ n }}</option>{% endfor %}</select></td>
 <td><input class="inp" name="name" value="{{ s.name }}" style="width:100%" onchange="this.form.submit()"></td></form>
-<td><form method="post" action="/subjects/{{ s.id }}/delete" data-confirm="Delete subject?"><button class="btn d sm">Delete</button></form></td></tr>
+<td><a class="btn d sm" href="/delete/subject/{{ s.id }}">Delete</a></td></tr>
 {% else %}<tr><td colspan="4" class="empty">No subjects for this filter.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}

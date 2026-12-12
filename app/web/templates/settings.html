@@ -16,7 +16,8 @@
 <label class="f">Longitude<input class="inp" type="number" step="any" name="lng" id="c_lng" required style="width:140px"></label>
 <label class="f">Radius (m)<input class="inp" type="number" min="20" max="2000" name="radius_m" id="c_rad" required style="width:100px"></label>
 <label class="f">Active<select class="inp" name="active" id="c_act"><option value="1">Yes</option><option value="0">No</option></select></label>
-<button class="btn">Save campus</button><button type="button" class="btn s" id="myloc">📍 Use my current location</button></form>
+<button class="btn">Save campus</button><button type="button" class="btn s" id="myloc">📍 Use my current location</button>
+<button type="button" class="btn d" id="cdel" onclick="if(document.getElementById('csel').value!=='new')location.href='/delete/campus/'+document.getElementById('csel').value">Delete campus</button></form>
 <div class="row" style="margin-bottom:.6rem"><input class="inp" id="q" placeholder="Search a place (needs internet), e.g. Preah Kossomak Polytechnic Institute" style="flex:1"><button type="button" class="btn s" id="qgo">Search</button></div>
 <div id="pick"></div><p style="color:var(--muted);font-size:.85rem">Tip: stand in the middle of the campus on a phone/laptop with GPS and press "Use my current location". Teachers outside the blue circle cannot check in.</p></div></section>
 

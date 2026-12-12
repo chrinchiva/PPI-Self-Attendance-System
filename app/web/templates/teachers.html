@@ -17,5 +17,6 @@
 {% if t.status in ['pending','blocked'] %}<button name="action" value="approve" class="btn ok sm">Approve</button>{% endif %}
 {% if not t.telegram_id %}<button name="action" value="invite" class="btn s sm">{{ 'New invite' if t.invite_token else 'Create invite' }}</button>{% endif %}
 {% if t.status!='blocked' %}<button name="action" value="block" class="btn d sm">Block</button>{% endif %}
-{% if t.telegram_id %}<button name="action" value="unlink" class="btn s sm" onclick="return confirm('Unlink Telegram account?')">Unlink</button>{% endif %}</form></td></tr>
+{% if t.telegram_id %}<button name="action" value="unlink" class="btn s sm" onclick="return confirm('Unlink Telegram account?')">Unlink</button>{% endif %}
+<a class="btn s sm" href="/teachers/{{ t.id }}">Edit</a><a class="btn d sm" href="/delete/teacher/{{ t.id }}">Delete</a></form></td></tr>
 {% else %}<tr><td colspan="7" class="empty">No teachers.</td></tr>{% endfor %}</tbody></table></div>{% endblock %}
