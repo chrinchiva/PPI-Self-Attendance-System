@@ -1,0 +1,14 @@
+# Synology Container Manager -> Project -> Create -> paste this (no build needed: the NAS downloads the ready image).
+# 1) Replace OWNER/REPO with your GitHub repository, lower-case (e.g. chrinchiva/ppi-attendance).
+# 2) Create the folder /volume1/docker/ppi-attendance/data first (File Station).
+services:
+  ppi-attendance:
+    image: ghcr.io/OWNER/REPO:latest
+    container_name: ppi-attendance
+    restart: unless-stopped
+    ports:
+      - "8000:8000"             # dashboard: http://NAS-IP:8000   (left number = port on the NAS, change if 8000 is busy)
+    environment:
+      TZ: Asia/Phnom_Penh
+    volumes:
+      - /volume1/docker/ppi-attendance/data:/data    # database, backups, logs, .env - keep this folder safe

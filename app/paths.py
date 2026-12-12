@@ -7,6 +7,7 @@ from pathlib import Path
 
 FROZEN = bool(getattr(sys, "frozen", False))
 APP_NAME = "PPI-Attendance"
+HEADLESS = os.getenv("PPI_HEADLESS") == "1"  # running on a NAS / server (Docker or script), not as a desktop app
 
 
 def _root() -> Path:

@@ -868,7 +868,8 @@ def settings_page(request: Request, user: User = Depends(need_user), db: Session
                   holidays=db.scalars(select(Holiday).order_by(Holiday.day)).all(), backups=backup.list_backups(),
                   repo=upd.get_repo(db), auto_upd=cfgs.get_text(db, "update_auto", "1") == "1", upd_cache=upd.cached(db),
                   token_set=bool(config.bot_token), data_dir=str(paths.DATA_DIR), frozen=paths.FROZEN,
-                  custom_logo=_logo_file() is not None, dest=backup.dest_cfg(db))
+                  custom_logo=_logo_file() is not None, dest=backup.dest_cfg(db),
+                  headless=paths.HEADLESS, image=f"ghcr.io/{upd.get_repo(db).lower()}:latest" if upd.get_repo(db) else "")
 
 
 @app.post("/settings/rules")
@@ -955,6 +956,10 @@ def backup_now(request: Request, user: User = Depends(need_user), db: Session = 
 def backup_dest_save(request: Request, folder_on: str = Form(""), folder: str = Form(""), dav_on: str = Form(""),
                      dav_url: str = Form(""), dav_user: str = Form(""), dav_pass: str = Form(""), keep: int = Form(30),
                      user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if folder.strip().lower().startswith(("http://", "https://")):
+        flash(request, "That is a web link. 'Another folder' needs a folder on this computer: install Google Drive for desktop "
+                       "and use e.g. G:\\My Drive\\PPI-Backups (or the NAS drive Z:\\PPI-Backups).", True)
+        return go("/settings#backup")
     cfgs.set_text(db, "backup_folder_on", "1" if folder_on else "0")
     cfgs.set_text(db, "backup_folder", folder.strip().strip('"'))
     cfgs.set_text(db, "backup_webdav_on", "1" if dav_on else "0")

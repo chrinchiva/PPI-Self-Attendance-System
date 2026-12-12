@@ -70,8 +70,8 @@
 <div id="updBox" style="margin-top:1rem">{% if upd_cache.get('newer') %}
 <div class="card" style="border-left:4px solid var(--ok)"><b>Version {{ upd_cache.latest }} is available</b> <small>({{ upd_cache.published }})</small>
 <pre style="white-space:pre-wrap;color:var(--muted);font-family:inherit">{{ upd_cache.notes }}</pre>
-{% if upd_cache.asset_url %}<a class="btn" href="{{ upd_cache.asset_url }}">{{ icon('download') }} Download installer ({{ upd_cache.asset_mb }} MB)</a> {% endif %}<a class="btn s" href="{{ upd_cache.page }}" target="_blank" rel="noopener">Release notes</a>
-<p style="color:var(--muted);font-size:.85rem">Run the downloaded installer. It closes the app, upgrades it and keeps all your data. A backup is made nightly; press "Backup now" in the Backup tab first if you like.</p></div>{% endif %}</div></div>
+{% if upd_cache.asset_url and not headless %}<a class="btn" href="{{ upd_cache.asset_url }}">{{ icon('download') }} Download installer ({{ upd_cache.asset_mb }} MB)</a> {% endif %}<a class="btn s" href="{{ upd_cache.page }}" target="_blank" rel="noopener">Release notes</a>
+{% if headless %}<p style="color:var(--muted);font-size:.85rem"><b>Running on a NAS/server.</b> Update: Container Manager → Project → <i>Action → Build</i> (or pull <span class="kbd">{{ image or 'your image' }}</span>), then start the project again. Your data is kept. See deploy/synology/README.md.</p>{% else %}<p style="color:var(--muted);font-size:.85rem">Run the downloaded installer. It closes the app, upgrades it and keeps all your data. A backup is made nightly; press "Backup now" in the Backup tab first if you like.</p>{% endif %}</div>{% endif %}</div></div>
 
 <div class="card" style="margin-top:1rem"><h2>Telegram bot</h2>
 <p>Status: {% if token_set %}<span class="badge b-ok">token set</span>{% else %}<span class="badge b-danger">no token - bot cannot start</span>{% endif %}

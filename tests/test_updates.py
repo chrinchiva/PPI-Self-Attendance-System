@@ -64,3 +64,13 @@ def test_settings_about_logo_token(client, monkeypatch, tmp_path):
     assert "BOT_TOKEN=" + tok in (tmp_path / ".env").read_text()
     assert tok not in client.get("/settings").text
     assert client.get("/favicon.ico").status_code == 200
+
+
+def test_settings_in_nas_mode(client, monkeypatch):
+    from app import paths
+    monkeypatch.setattr(paths, "HEADLESS", True)
+    client.post("/settings/about", data={"repo": "Me/PPI-Attendance", "auto": "1"})
+    monkeypatch.setattr(httpx, "get", fake_get(200, {"tag_name": "v99.0.0", "assets": [{"name": "S.exe", "browser_download_url": "https://x/s.exe", "size": 1}]}))
+    client.post("/api/update/check")
+    page = client.get("/settings").text
+    assert "Running on a NAS/server" in page and "ghcr.io/me/ppi-attendance:latest" in page and "Download installer" not in page

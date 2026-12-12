@@ -63,6 +63,9 @@ def dest_cfg(db: Session) -> dict:
 def _push_folder(src: str, folder: str, keep: int) -> tuple[bool, str]:
     if not folder:
         return False, "no folder set"
+    if folder.lower().startswith(("http://", "https://")):
+        return False, ("this is a web link, not a folder on the computer. Install 'Google Drive for desktop' and use its folder, "
+                       "e.g.  G:\\My Drive\\PPI-Backups")
     try:
         os.makedirs(folder, exist_ok=True)
         shutil.copy2(src, os.path.join(folder, os.path.basename(src)))
