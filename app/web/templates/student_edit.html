@@ -1,9 +1,32 @@
-{% extends "base.html" %}{% block h1 %}Edit student {{ s.student_code }}{% endblock %}{% block body %}
-<form method="post" class="card grid" style="max-width:520px">
-<label class="f">Student ID<input class="inp" name="student_code" value="{{ s.student_code }}" required></label>
-<label class="f">Full name<input class="inp" name="name" value="{{ s.name }}" required></label>
-<label class="f">Phone<input class="inp" name="phone" value="{{ s.phone or '' }}"></label>
+{% extends "base.html" %}{% from "_ui.html" import week_table, avatar %}{% block h1 %}{{ s.name }} · {{ s.student_code }}{% endblock %}{% block body %}
+{% if missing %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Registration incomplete - missing: <b>{{ missing|join(', ') }}</b>.
+{% if s.telegram_id %}The student can finish it in Telegram (📝 Complete registration), or fill it in here.{% else %}The student has not scanned their QR card yet.{% endif %}</div>
+{% elif s.registered_at %}<div class="card" style="border-left:4px solid var(--ok);margin-bottom:1rem">Registration complete ({{ s.registered_at.strftime('%Y-%m-%d') }}).</div>{% endif %}
+<div class="grid g2" style="align-items:start">
+<form method="post" class="card grid">
+<h2>Student information</h2>
+<div class="row"><label class="f">Student ID<input class="inp" name="student_code" value="{{ s.student_code }}" required></label>
+<label class="f" style="flex:1">Full name<input class="inp" name="name" value="{{ s.name }}" required></label></div>
+<div class="row"><label class="f">Gender<select name="gender" class="inp"><option value="">-</option>{% for k,v in GENDERS.items() %}<option value="{{ k }}" {{ 'selected' if k==s.gender }}>{{ v[0] }} / {{ v[1] }}</option>{% endfor %}</select></label>
+<label class="f">Date of birth<input type="date" class="inp" name="dob" value="{{ s.dob or '' }}"></label>
+<label class="f">Phone<input class="inp" name="phone" value="{{ s.phone or '' }}"></label></div>
+<div class="row"><label class="f" style="flex:1">Parent / guardian<input class="inp" name="parent_name" value="{{ s.parent_name or '' }}"></label>
+<label class="f">Parent phone<input class="inp" name="parent_phone" value="{{ s.parent_phone or '' }}"></label></div>
+<label class="f">Email<input type="email" class="inp" name="email" value="{{ s.email or '' }}"></label>
+<label class="f">Address<input class="inp" name="address" value="{{ s.address or '' }}"></label>
 <label class="f">Class (move the student to another class)<select name="class_id" class="inp">{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id==s.class_id }}>{{ class_label(c) }}</option>{% endfor %}</select></label>
-<label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if s.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if s.lang=='en' }}>English</option></select></label>
-<div class="row"><button class="btn">Save</button><a class="btn s" href="/classes/{{ s.class_id }}">Back</a><span class="sp"></span><a class="btn d" href="/delete/student/{{ s.id }}">Delete student</a></div></form>
-<p style="color:var(--muted);font-size:.85rem">Moving a student keeps their past attendance marks under the old class.</p>{% endblock %}
+<div class="row"><label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if s.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if s.lang=='en' }}>English</option></select></label></div>
+<label class="f">Note<textarea class="inp" name="note" rows="2">{{ s.note or '' }}</textarea></label>
+<div class="row"><button class="btn">Save</button><a class="btn s" href="/classes/{{ s.class_id }}">Back</a><span class="sp"></span><a class="btn d" href="/delete/student/{{ s.id }}">Delete student</a></div>
+<small style="color:var(--muted)">Moving a student keeps their past attendance marks under the old class.</small></form>
+<div class="grid">
+<div class="card"><h2>Photo</h2><div class="row" style="align-items:center">{{ avatar(s.photo, s.name, 120) }}
+<form method="post" action="/students/{{ s.id }}/photo" enctype="multipart/form-data" class="grid" style="gap:.5rem">
+<input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn s sm">Upload photo</button></form>
+{% if s.photo %}<form method="post" action="/students/{{ s.id }}/photo"><input type="hidden" name="remove" value="1"><button class="btn d sm">Remove</button></form>{% endif %}</div></div>
+<div class="card"><h2>Attendance</h2>{% set c = att.counts %}
+<p>✅ {{ c.present }} · 🕒 {{ c.late }} · ❌ {{ c.absent }} · 📝 {{ c.permission }} · rate <b>{{ (att.rate ~ '%') if att.rate is not none else '-' }}</b></p>
+{% for x in att.recent %}<div style="font-size:.85rem;border-top:1px solid var(--border);padding:.25rem 0">{{ x.day }} · {{ x.slot }} · {{ x.status }}{{ ' 📍' if x.self }}</div>{% endfor %}</div>
+</div></div>
+<div class="card" style="margin-top:1rem"><h2>Class schedule (what this student sees in Telegram: 🗓 My schedule)</h2>{{ week_table(week, True) }}</div>
+{% endblock %}

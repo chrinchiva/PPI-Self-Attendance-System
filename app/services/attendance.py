@@ -47,11 +47,25 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     reject, flags = _validate_location(lat, lng, accuracy, sent_at, forwarded, now, rules)
     if reject:
         return Result(False, reject)
-    if ss.is_holiday(db, now.date()):
+    if ss.is_holiday(db, now.date(), teacher.faculty_id):
         return Result(False, "holiday")
     slot = db.get(SessionSlot, slot_id)
     if slot is None:
         return Result(False, "bad_slot")
+    taken = ss.records_by_slot(db, teacher.id, now.date())
+    if slot.id in taken:  # this session (or the double period containing it) is already recorded
+        return Result(False, "already_open" if taken[slot.id].status == "open" else "duplicate", record=taken[slot.id])
+
+    # double period: one scan covers the following sessions of the same class + subject
+    blk = ss.block_slots(db, teacher.id, class_id, subject_id, now.date(), slot) if rules.double_period else [slot]
+    # too late: a session cannot be started more than max_late_min after its start; in a double period the
+    # teacher can still start the next part
+    skipped = []
+    while rules.max_late_min and blk and now > ss.slot_bounds(blk[0], now.date())[0] + timedelta(minutes=rules.max_late_min):
+        skipped.append(blk.pop(0))
+    if not blk:
+        late = int((now - ss.slot_bounds(skipped[0], now.date())[0]).total_seconds() // 60)
+        return Result(False, "too_late", extra={"late_min": late, "max": rules.max_late_min, "skipped": skipped})
 
     campuses = list(db.scalars(select(Campus)))
     g = geo.check_geofence(lat, lng, campuses)
@@ -62,11 +76,9 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
         TeacherAttendance.teacher_id == teacher.id, TeacherAttendance.status == "open"))
     if open_rec:
         return Result(False, "already_open", record=open_rec)
-    dup = db.scalar(select(TeacherAttendance).where(
-        TeacherAttendance.teacher_id == teacher.id, TeacherAttendance.day == now.date(),
-        TeacherAttendance.slot_id == slot_id))
-    if dup:
-        return Result(False, "duplicate", record=dup)
+    if blk[0].id in taken:
+        return Result(False, "duplicate", record=taken[blk[0].id])
+    blk = blk[:next((i for i, s in enumerate(blk) if s.id in taken), len(blk))]  # stop before an already-recorded slot
 
     # suspicious pattern: exactly identical coordinates as the previous check-in
     prev = db.scalar(select(TeacherAttendance).where(TeacherAttendance.teacher_id == teacher.id)
@@ -74,10 +86,12 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     if prev and prev.in_lat == lat and prev.in_lng == lng:
         flags.append("same_coords")
 
-    st, _ = ss.slot_bounds(slot, now.date())
+    first = blk[0]
+    st, _ = ss.slot_bounds(first, now.date())
     late, late_min = ss.calc_late(st, now, rules.late_after_min)
     rec = TeacherAttendance(
-        teacher_id=teacher.id, day=now.date(), slot_id=slot_id, class_id=class_id, subject_id=subject_id,
+        teacher_id=teacher.id, day=now.date(), slot_id=first.id, class_id=class_id, subject_id=subject_id,
+        end_slot_id=blk[-1].id if len(blk) > 1 else None,
         start_time=now, status="open", is_late=late, late_minutes=late_min if late else 0,
         in_lat=lat, in_lng=lng, in_distance_m=g.distance_m, in_accuracy_m=accuracy,
         flags=",".join(flags))
@@ -85,7 +99,8 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     db.flush()
     _audit(db, f"teacher:{teacher.teacher_code}", "check_in", rec)
     db.commit()
-    return Result(True, "checked_in", record=rec, distance_m=g.distance_m, flags=flags)
+    return Result(True, "checked_in", record=rec, distance_m=g.distance_m, flags=flags,
+                  extra={"slots": blk, "skipped": skipped, "max": rules.max_late_min})
 
 
 def check_out(db: Session, teacher: Teacher, *, lat: float, lng: float, accuracy: float | None = None,
@@ -103,8 +118,7 @@ def check_out(db: Session, teacher: Teacher, *, lat: float, lng: float, accuracy
     g = geo.check_geofence(lat, lng, list(db.scalars(select(Campus))))
     if not g.inside:
         return Result(False, "outside", distance_m=g.distance_m, radius_m=g.radius_m)
-    slot = db.get(SessionSlot, rec.slot_id)
-    _, en = ss.slot_bounds(slot, rec.day)
+    _, en = ss.record_bounds(db, rec)
     rec.end_time, rec.status = now, "closed"
     rec.duration_min = ss.calc_duration_min(rec.start_time, now)
     rec.early_end = ss.calc_early_end(en, now, rules.early_end_min)
@@ -122,8 +136,7 @@ def auto_close_open(db: Session, now: datetime | None = None) -> int:
     grace = timedelta(minutes=cfgs.get_rules(db).autoclose_grace_min)
     n = 0
     for rec in db.scalars(select(TeacherAttendance).where(TeacherAttendance.status == "open")):
-        slot = db.get(SessionSlot, rec.slot_id)
-        _, en = ss.slot_bounds(slot, rec.day)
+        _, en = ss.record_bounds(db, rec)
         if now >= en + grace:
             rec.end_time, rec.status, rec.missing_checkout = en, "auto_closed", True  # counted until slot end
             rec.duration_min = ss.calc_duration_min(rec.start_time, en)

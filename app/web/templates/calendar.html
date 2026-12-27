@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block h1 %}{{ nav.calendar }}{% endblock %}{% block head %}<style>
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cal .h{font-size:.75rem;color:var(--muted);text-align:center;padding:.2rem}
+.cal .d{min-height:86px;border:1px solid var(--border);border-radius:10px;padding:.3rem .4rem;background:var(--card);font-size:.75rem}
+.cal .d.out{opacity:.45}.cal .d.today{outline:2px solid var(--accent)}.cal .d.nc{background:color-mix(in srgb,var(--danger) 8%,var(--card))}
+.cal .n{font-weight:600;font-size:.85rem}.ev{display:block;border-radius:6px;padding:1px 5px;margin-top:2px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.k-semester{background:#2563eb}.k-holiday{background:#dc2626}.k-break{background:#ea580c}.k-exam{background:#7c3aed}.k-event{background:#0d9488}
+</style>{% endblock %}{% block body %}
+<div class="card" style="margin-bottom:1rem"><div class="row" style="align-items:center"><a class="btn s" href="/calendar?month={{ prev_m }}">◀</a>
+<h2 style="margin:0">{{ first.strftime('%B %Y') }}</h2><a class="btn s" href="/calendar?month={{ next_m }}">▶</a><a class="btn s" href="/calendar">Today</a><span class="sp"></span>
+{% for k,v in kinds.items() %}<span class="ev k-{{ k }}" style="display:inline-block">{{ k }}</span>{% endfor %}</div>
+<div class="cal" style="margin-top:.8rem">{% for d in DAYS %}<div class="h">{{ d }}</div>{% endfor %}
+{% for w in weeks %}{% for c in w %}<div class="d {{ 'out' if not c.in }} {{ 'today' if c.today }} {{ 'nc' if c.no_class and c.in }}" title="{{ c.no_class or '' }}"><span class="n">{{ c.d.day }}</span>
+{% if c.holiday %}<span class="ev k-holiday">{{ c.holiday.name or 'Holiday' }}</span>{% endif %}
+{% for e in c.evs %}<span class="ev k-{{ e.kind }}" title="{{ e.name }}{{ ' · ' ~ e.note if e.note }}">{{ e.name }}</span>{% endfor %}</div>{% endfor %}{% endfor %}</div>
+<small style="color:var(--muted)">Red days have no regular classes: no reminders are sent and nobody is counted as missing. If at least one semester is entered, days outside every semester are also no-class days.</small></div>
+<div class="grid g2" style="margin-bottom:1rem;align-items:start">
+<form method="post" action="/calendar/add" class="card grid"><h2>Add to calendar</h2>
+<label class="f">Name<input class="inp" name="name" required placeholder="Semester 1 / Khmer New Year / Final exams"></label>
+<div class="row"><label class="f">Type<select name="kind" class="inp">{% for k,v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+<label class="f">Faculty<select name="faculty_id" class="inp"><option value="0">All faculties</option>{% for f in faculties %}<option value="{{ f.id }}">{{ f.name_en }}</option>{% endfor %}</select></label></div>
+<div class="row"><label class="f">From<input type="date" name="start" class="inp" required></label><label class="f">To (empty = one day)<input type="date" name="end" class="inp"></label></div>
+<label class="f">Note<input class="inp" name="note"></label><div><button class="btn">+ Add</button></div></form>
+<div class="card grid"><h2>Collect from admin office (Excel)</h2>
+<p style="margin:0">1. Download the template (it contains the current calendar, or examples). 2. The admin office fills one row per semester / holiday / exam period. 3. Import - every row is checked, nothing is saved if a row is wrong.</p>
+<div><a class="btn s" href="/calendar/template.xlsx">Download template</a></div>
+<form method="post" action="/calendar/import" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".xlsx" required>
+<label class="row" style="gap:.3rem"><input type="checkbox" name="replace" value="1"> replace the whole calendar</label><button class="btn">Import</button></form></div></div>
+<div class="card scroll"><h2>All entries</h2><table class="tbl"><thead><tr><th>Type</th><th>Name</th><th>From</th><th>To</th><th>Faculty</th><th>Note</th><th></th></tr></thead><tbody>
+{% for e in events %}<tr><td><span class="ev k-{{ e.kind }}" style="display:inline-block">{{ e.kind }}</span></td><td><b>{{ e.name }}</b></td><td>{{ e.start }}</td><td>{{ e.end }}</td>
+<td>{% for f in faculties if f.id==e.faculty_id %}{{ f.name_en }}{% else %}All{% endfor %}</td><td>{{ e.note or '' }}</td>
+<td><form method="post" action="/calendar/{{ e.id }}/delete" data-confirm="Delete {{ e.name }}?"><button class="btn d sm">Delete</button></form></td></tr>
+{% else %}<tr><td colspan="7" class="empty">No calendar entries yet. Start with the semesters, then holidays and exam periods.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

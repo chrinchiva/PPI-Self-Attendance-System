@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% from "_ui.html" import avatar, badge %}{% block h1 %}Search{% endblock %}{% block body %}
+<form class="card row" style="margin-bottom:1rem"><label class="f" style="flex:1">Name, ID, phone or parent phone<input class="inp" name="q" value="{{ q }}" autofocus></label><button class="btn">Search</button></form>
+{% if q|length < 2 %}<p class="empty">Type at least 2 characters.</p>{% else %}
+<div class="card scroll" style="margin-bottom:1rem"><h2>Teachers ({{ res.teachers|length }})</h2><table class="tbl"><tbody>
+{% for t in res.teachers %}<tr><td style="width:48px">{{ avatar(t.photo, t.name, 40) }}</td><td><a href="/teachers/{{ t.id }}"><b>{{ t.name }}</b></a><br><small>{{ t.teacher_code }} · {{ t.faculty.name_en }}</small></td><td>{{ t.phone or '' }}</td><td>{{ badge(t.status) }}</td></tr>
+{% else %}<tr><td class="empty">No teacher found.</td></tr>{% endfor %}</tbody></table></div>
+<div class="card scroll" style="margin-bottom:1rem"><h2>Students ({{ res.students|length }})</h2><table class="tbl"><tbody>
+{% for s in res.students %}<tr><td style="width:48px">{{ avatar(s.photo, s.name, 40) }}</td><td><a href="/students/{{ s.id }}"><b>{{ s.name }}</b></a><br><small>{{ s.student_code }}</small></td><td>{{ class_label(s.klass) }}</td><td>{{ s.phone or '' }}</td>
+<td>{% if s.registered_at %}<span class="badge b-ok">registered</span>{% elif s.telegram_id %}<span class="badge b-warn">linked</span>{% else %}<span class="badge b-mute">not linked</span>{% endif %}</td></tr>
+{% else %}<tr><td class="empty">No student found.</td></tr>{% endfor %}</tbody></table></div>
+<div class="card"><h2>Classes ({{ res.classes|length }})</h2>{% for c in res.classes %}<a class="chip" href="/classes/{{ c.id }}">{{ class_label(c) }}</a> {% else %}<span class="empty">No class found.</span>{% endfor %}</div>
+{% endif %}{% endblock %}

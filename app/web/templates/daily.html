@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}{{ nav.daily }} · {{ day.strftime('%a %d %b %Y') }}{% endblock %}{% block body %}
+<div class="card row" style="margin-bottom:1rem;align-items:flex-end"><form class="row"><label class="f">Day<input type="date" name="day" value="{{ day }}" class="inp"></label><button class="btn s">Show</button></form>
+<a class="btn s" href="/reports/daily.xlsx?day={{ day }}">Excel</a>
+<form method="post" action="/reports/daily/send"><input type="hidden" name="day" value="{{ day }}"><button class="btn" {{ 'disabled' if not admins }}>Send to admins on Telegram</button></form>
+<span class="sp"></span>
+<form method="post" action="/reports/daily/settings" class="row"><label class="row" style="gap:.3rem"><input type="checkbox" name="on" value="1" {{ 'checked' if rules.report_daily }}> send automatically every day at</label>
+<input class="inp" type="number" min="0" max="23" name="hour" value="{{ rules.report_daily_hour }}" style="width:5rem"><span>:00</span><button class="btn s">Save</button></form></div>
+{% if not admins %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">No admin has joined the bot yet: set a teacher's role to <b>admin</b> and let them open their invite link.</div>{% endif %}
+{% if s.no_class %}<div class="card" style="margin-bottom:1rem">🚫 No classes: {{ s.no_class }}</div>{% endif %}
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:1rem">
+<div class="card"><small>Scheduled</small><div class="n" style="font-size:1.7rem">{{ s.scheduled }}</div></div>
+<div class="card"><small>On time</small><div style="font-size:1.7rem;color:var(--ok)">{{ s.rows|length - s.late|length }}</div></div>
+<div class="card"><small>Late</small><div style="font-size:1.7rem;color:var(--warn)">{{ s.late|length }}</div></div>
+<div class="card"><small>Missed</small><div style="font-size:1.7rem;color:var(--danger)">{{ s.missed|length }}</div></div>
+<div class="card"><small>On leave</small><div style="font-size:1.7rem">{{ s.on_leave|length }}</div></div></div>
+<div class="grid g2" style="align-items:start">
+<div class="card scroll"><h2>Teachers</h2><table class="tbl"><thead><tr><th>Teacher</th><th>Session</th><th>Class</th><th>In</th><th>Out</th><th></th></tr></thead><tbody>
+{% for x in s.rows %}<tr><td><a href="/teachers/{{ x.t.id }}">{{ x.t.name }}</a></td><td>{{ x.r.slots_label }}</td><td>{{ x.c.name if x.c }}</td><td>{{ x.r.start_time.strftime('%H:%M') }}</td>
+<td>{{ x.r.end_time.strftime('%H:%M') if x.r.end_time else '-' }}</td><td>{% if x.r.is_late %}<span class="badge b-warn">late {{ x.r.late_minutes }} min</span>{% else %}<span class="badge b-ok">on time</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No check-ins.</td></tr>{% endfor %}</tbody></table></div>
+<div class="grid">
+<div class="card"><h2>Missed (no check-in)</h2>{% for x in s.missed %}<div style="border-top:1px solid var(--border);padding:.3rem 0"><b>{{ x.teacher.name }}</b> · {{ x.slot.label }} · {{ x.class.name if x.class }}</div>{% else %}✅ None{% endfor %}</div>
+<div class="card scroll"><h2>Students per class</h2><table class="tbl"><thead><tr><th>Class</th><th>✅</th><th>🕒</th><th>❌</th><th>📝</th><th>%</th></tr></thead><tbody>
+{% for c in s.classes %}<tr><td>{{ c.class.name if c.class }}</td><td>{{ c.present }}</td><td>{{ c.late }}</td><td>{{ c.absent }}</td><td>{{ c.permission }}</td><td>{{ c.pct if c.pct is not none else '-' }}</td></tr>
+{% else %}<tr><td colspan="6" class="empty">No student attendance taken.</td></tr>{% endfor %}</tbody></table></div></div></div>
+{% endblock %}

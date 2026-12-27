@@ -18,8 +18,7 @@ class AttendanceError(Exception):
 
 def is_locked(db: Session, ta: TeacherAttendance, now: datetime | None = None) -> bool:
     now = now or ss.now_local()
-    slot = db.get(SessionSlot, ta.slot_id)
-    _, en = ss.slot_bounds(slot, ta.day)
+    _, en = ss.record_bounds(db, ta)
     return now > en + timedelta(hours=cfgs.get_rules(db).attendance_lock_hours)
 
 

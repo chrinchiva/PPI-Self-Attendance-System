@@ -1,9 +1,35 @@
-{% extends "base.html" %}{% block h1 %}Edit teacher {{ t.teacher_code }}{% endblock %}{% block body %}
-<form method="post" class="card grid" style="max-width:520px">
-<label class="f">Teacher ID<input class="inp" name="teacher_code" value="{{ t.teacher_code }}" required></label>
-<label class="f">Name<input class="inp" name="name" value="{{ t.name }}" required></label>
-<label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==t.faculty_id }}>{{ x.name_en }}</option>{% endfor %}</select></label>
-<label class="f">Phone<input class="inp" name="phone" value="{{ t.phone or '' }}"></label>
-<label class="f">Role (head/admin can approve leave & use Telegram admin tools)<select name="role" class="inp">{% for r in ['teacher','head','admin'] %}<option {{ 'selected' if r==t.role }}>{{ r }}</option>{% endfor %}</select></label>
-<label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if t.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if t.lang=='en' }}>English</option></select></label>
-<div class="row"><button class="btn">Save</button><a class="btn s" href="/teachers">Back</a><span class="sp"></span><a class="btn d" href="/delete/teacher/{{ t.id }}">Delete teacher</a></div></form>{% endblock %}
+{% extends "base.html" %}{% from "_ui.html" import week_table, avatar, badge %}{% block h1 %}{{ t.name }} · {{ t.teacher_code }}{% endblock %}{% block body %}
+<div class="grid g2" style="align-items:start">
+<form method="post" class="card grid">
+<h2>Teacher information</h2>
+<div class="row"><label class="f">Teacher ID<input class="inp" name="teacher_code" value="{{ t.teacher_code }}" required></label>
+<label class="f" style="flex:1">Full name<input class="inp" name="name" value="{{ t.name }}" required></label></div>
+<div class="row"><label class="f">Gender<select name="gender" class="inp"><option value="">-</option>{% for k,v in GENDERS.items() %}<option value="{{ k }}" {{ 'selected' if k==t.gender }}>{{ v[0] }} / {{ v[1] }}</option>{% endfor %}</select></label>
+<label class="f">Date of birth<input type="date" class="inp" name="dob" value="{{ t.dob or '' }}"></label>
+<label class="f">Hire date<input type="date" class="inp" name="hire_date" value="{{ t.hire_date or '' }}"></label></div>
+<div class="row"><label class="f">Faculty<select name="faculty_id" class="inp">{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==t.faculty_id }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Role<select name="role" class="inp">{% for r in ['teacher','head','admin'] %}<option {{ 'selected' if r==t.role }}>{{ r }}</option>{% endfor %}</select></label>
+<label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if t.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if t.lang=='en' }}>English</option></select></label></div>
+<div class="row"><label class="f">Phone<input class="inp" name="phone" value="{{ t.phone or '' }}"></label>
+<label class="f" style="flex:1">Email<input type="email" class="inp" name="email" value="{{ t.email or '' }}"></label></div>
+<div class="row"><label class="f">Position<input class="inp" name="position" value="{{ t.position or '' }}" placeholder="Lecturer, Head of dept…"></label>
+<label class="f">Degree<input class="inp" name="degree" value="{{ t.degree or '' }}" placeholder="Master of Engineering"></label></div>
+<label class="f">Specialty / subjects taught<input class="inp" name="specialty" value="{{ t.specialty or '' }}"></label>
+<label class="f">Address<input class="inp" name="address" value="{{ t.address or '' }}"></label>
+<label class="f">Note<textarea class="inp" name="note" rows="2">{{ t.note or '' }}</textarea></label>
+<small style="color:var(--muted)">Head/admin can approve leave and use the Telegram admin tools, and get late / missed alerts.</small>
+<div class="row"><button class="btn">Save</button><a class="btn s" href="/teachers">Back</a><span class="sp"></span><a class="btn d" href="/delete/teacher/{{ t.id }}">Delete teacher</a></div></form>
+<div class="grid">
+<div class="card"><h2>Photo</h2><div class="row" style="align-items:center">{{ avatar(t.photo, t.name, 120) }}
+<form method="post" action="/teachers/{{ t.id }}/photo" enctype="multipart/form-data" class="grid" style="gap:.5rem">
+<input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn s sm">Upload photo</button></form>
+{% if t.photo %}<form method="post" action="/teachers/{{ t.id }}/photo"><input type="hidden" name="remove" value="1"><button class="btn d sm">Remove</button></form>{% endif %}</div>
+<small style="color:var(--muted)">JPG/PNG/WEBP up to 3 MB. Teachers can also send their photo in Telegram: 👤 My profile → 📷 Change my photo.</small></div>
+<div class="card"><h2>Status</h2><p>{{ badge(t.status) }} · Telegram {{ 'linked' if t.telegram_id else 'not linked' }} · {{ n }} sessions recorded · {{ n_late }} late
+{% if n %}({{ (100*n_late/n)|round|int }}%){% endif %}</p></div>
+</div></div>
+<div class="card" style="margin-top:1rem"><h2>Weekly teaching schedule</h2>{{ week_table(week) }}</div>
+<div class="card scroll" style="margin-top:1rem"><h2>Recent attendance</h2><table class="tbl"><thead><tr><th>Day</th><th>Session</th><th>In</th><th>Out</th><th>Late</th><th>Status</th></tr></thead><tbody>
+{% for r in recent %}<tr><td><a href="/attendance/{{ r.id }}">{{ r.day }}</a></td><td>{{ r.slots_label }}</td><td>{{ r.start_time.strftime('%H:%M') }}</td><td>{{ r.end_time.strftime('%H:%M') if r.end_time else '-' }}</td>
+<td>{{ (r.late_minutes ~ ' min') if r.is_late else '' }}</td><td>{{ badge(r.status) }}</td></tr>{% else %}<tr><td colspan="6" class="empty">No records yet.</td></tr>{% endfor %}</tbody></table></div>
+{% endblock %}

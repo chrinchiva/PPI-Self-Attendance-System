@@ -16,7 +16,14 @@ DEFAULTS = {
     "notify_head": 1,
     "reminders_enabled": 1,
     "student_default_absent": 0,
+    "max_late_min": 30,
+    "double_period": 1,
+    "notify_late": 1,
+    "report_daily": 0,
+    "report_daily_hour": 18,
 }
+BOOL_KEYS = ("auto_approve_invited", "notify_head", "reminders_enabled", "student_default_absent", "double_period",
+             "notify_late", "report_daily")
 LABELS = {
     "late_after_min": ("Late after (min)", "Teacher is marked late when checking in later than this after session start"),
     "early_end_min": ("Early end (min)", "Flag check-out earlier than this before session end"),
@@ -28,6 +35,11 @@ LABELS = {
     "auto_approve_invited": ("Auto-approve invited teachers", "1 = teacher joining via invite link is approved immediately"),
     "notify_head": ("Notify faculty head", "1 = tell the head when a teacher is missing/leave requested"),
     "reminders_enabled": ("Telegram reminders", "1 = send automatic reminders"),
+    "max_late_min": ("Too late - block check-in after (min)", "A teacher who arrives more than this many minutes after the session start cannot check in; head/admin are alerted. 0 = never block"),
+    "double_period": ("Double period = one scan", "1 = when a teacher has the same class and subject in consecutive sessions, one check-in covers all of them"),
+    "notify_late": ("Alert head/admin about late teachers", "1 = Telegram message to the faculty head and admins when a teacher checks in late or is blocked as too late"),
+    "report_daily": ("Daily report to admins", "1 = every day send the attendance summary to admins on Telegram"),
+    "report_daily_hour": ("Daily report time (hour 0-23)", "Hour of the day when the daily report is sent, e.g. 18 = 18:00"),
     "student_default_absent": ("Students start as Absent", "1 = students are Absent until they check in by QR/location or the teacher marks them; 0 = start as Present"),
 }
 
@@ -45,6 +57,11 @@ class Rules:
     notify_head: bool
     reminders_enabled: bool
     student_default_absent: bool = False
+    max_late_min: int = 30
+    double_period: bool = True
+    notify_late: bool = True
+    report_daily: bool = False
+    report_daily_hour: int = 18
 
 
 def _num(v, d):
@@ -62,9 +79,7 @@ def get_all(db: Session) -> dict:
 
 def get_rules(db: Session) -> Rules:
     v = get_all(db)
-    return Rules(**{**v, "auto_approve_invited": bool(v["auto_approve_invited"]), "notify_head": bool(v["notify_head"]),
-                    "reminders_enabled": bool(v["reminders_enabled"]),
-                    "student_default_absent": bool(v["student_default_absent"])})
+    return Rules(**{**v, **{k: bool(v[k]) for k in BOOL_KEYS}})
 
 
 def set_value(db: Session, key: str, value) -> None:

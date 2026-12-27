@@ -28,6 +28,8 @@ from datetime import timezone
 from ..version import VERSION
 from .. import paths
 from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
+from ..services import profiles as prof, schedule_view as sv, report_daily as rd
+from ..models import CalendarEvent
 from .i18n import NAV
 from .security import hash_password, verify_password
 
@@ -38,6 +40,8 @@ WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 templates.env.globals["class_label"] = lambda c: f"{c.faculty.name_en} · Y{c.year} · {c.name}"
 YEARS = [1, 2, 3, 4, 5, 6]
 templates.env.globals["APP_VERSION"] = VERSION
+templates.env.globals["GENDERS"] = prof.GENDERS
+templates.env.globals["DAYS"] = WEEKDAYS
 
 
 def _logo_file():
@@ -49,8 +53,9 @@ def _logo_file():
 
 
 templates.env.globals["logo_url"] = lambda: "/brand/logo?v=%d" % (int(_logo_file().stat().st_mtime) if _logo_file() else 0)
-NAV["en"].update(sattend="Student Attendance", leave="Leave Requests", map="Map")
-NAV["km"].update(sattend="វត្តមានសិស្ស", leave="សំណើច្បាប់", map="ផែនទី")
+NAV["en"].update(sattend="Student Attendance", leave="Leave Requests", map="Map", calendar="Academic Calendar",
+                 daily="Daily Report")
+NAV["km"].update(sattend="វត្តមានសិស្ស", leave="សំណើច្បាប់", map="ផែនទី", calendar="ប្រតិទិនសិក្សា", daily="របាយការណ៍ប្រចាំថ្ងៃ")
 
 
 @asynccontextmanager
@@ -248,7 +253,7 @@ def dashboard_data(db: Session) -> dict:
     teachers = {t.id: t for t in db.scalars(select(Teacher))}
     classes = {c.id: c for c in db.scalars(select(ClassGroup))}
     recs = list(db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == today).order_by(TeacherAttendance.start_time.desc())))
-    have = {(r.teacher_id, r.slot_id) for r in recs}
+    have = {(r.teacher_id, sid) for r in recs for sid in ss.covered_slot_ids(db, r)}  # double periods cover 2 slots
     sched = list(db.scalars(select(TimetableEntry).where(TimetableEntry.weekday == today.weekday())))
     holiday = ss.is_holiday(db, today)
     on_leave_ids = lv.on_leave_ids(db, today)
@@ -256,7 +261,8 @@ def dashboard_data(db: Session) -> dict:
     for e in sched:
         s = slots[e.slot_id]
         st, en = ss.slot_bounds(s, today)
-        if holiday or e.teacher_id in on_leave_ids or (e.teacher_id, e.slot_id) in have:
+        if holiday or e.teacher_id in on_leave_ids or (e.teacher_id, e.slot_id) in have \
+                or ss.is_holiday(db, today, teachers[e.teacher_id].faculty_id):
             continue
         if st + timedelta(minutes=rules.late_after_min) <= now < en + timedelta(minutes=60):
             missing.append({"teacher": teachers[e.teacher_id], "slot": s, "class": classes.get(e.class_id)})
@@ -346,13 +352,21 @@ def teacher_edit_page(request: Request, tid: int, user: User = Depends(need_user
     t = db.get(Teacher, tid)
     if not t:
         return go("/teachers")
-    return render(request, "teacher_edit.html", user, db, t=t, faculties=db.scalars(select(Faculty)).all())
+    recent = db.scalars(select(TeacherAttendance).where(TeacherAttendance.teacher_id == tid)
+                        .order_by(TeacherAttendance.day.desc(), TeacherAttendance.start_time.desc()).limit(15)).all()
+    n = db.scalar(select(func.count()).select_from(TeacherAttendance).where(TeacherAttendance.teacher_id == tid)) or 0
+    n_late = db.scalar(select(func.count()).select_from(TeacherAttendance).where(TeacherAttendance.teacher_id == tid,
+                                                                                TeacherAttendance.is_late == True)) or 0  # noqa: E712
+    return render(request, "teacher_edit.html", user, db, t=t, faculties=db.scalars(select(Faculty)).all(),
+                  week=sv.teacher_week(db, tid), recent=recent, n=n, n_late=n_late)
 
 
 @app.post("/teachers/{tid}")
 def teacher_edit(request: Request, tid: int, name: str = Form(), faculty_id: int = Form(), phone: str = Form(""),
                  role: str = Form("teacher"), lang: str = Form("km"), teacher_code: str = Form(""),
-                 user: User = Depends(need_user), db: Session = Depends(get_db)):
+                 gender: str = Form(""), dob: str = Form(""), email: str = Form(""), address: str = Form(""),
+                 position: str = Form(""), degree: str = Form(""), specialty: str = Form(""), hire_date: str = Form(""),
+                 note: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
     t = db.get(Teacher, tid)
     if not t:
         return go("/teachers")
@@ -363,10 +377,58 @@ def teacher_edit(request: Request, tid: int, name: str = Form(), faculty_id: int
     t.teacher_code = code
     t.name, t.faculty_id, t.phone, t.lang = name, faculty_id, phone or None, ("en" if lang == "en" else "km")
     t.role = role if role in ("teacher", "head", "admin") else "teacher"
+    t.gender, t.dob, t.hire_date = prof.gender(gender), prof.parse_day(dob), prof.parse_day(hire_date)
+    t.email, t.address, t.position = email.strip() or None, address.strip() or None, position.strip() or None
+    t.degree, t.specialty, t.note = degree.strip() or None, specialty.strip() or None, note.strip() or None
     audit(db, user, "update", "teacher", tid, f"{name} role={t.role}")
     db.commit()
     flash(request, "Saved")
-    return go("/teachers")
+    return go(f"/teachers/{tid}")
+
+
+# ---------------- photos (teachers + students) ----------------
+@app.get("/photos/{name}")
+def photo(name: str, user: User = Depends(need_user)):
+    f = prof.photo_file(name)
+    if not f:
+        return HTMLResponse("Not found", status_code=404)
+    return Response(f.read_bytes(), media_type=prof.MEDIA[f.suffix[1:]], headers={"Cache-Control": "private, max-age=86400"})
+
+
+async def _upload_photo(request: Request, db: Session, user: User, obj, kind: str) -> None:
+    form = await request.form()
+    up = form.get("file")
+    data = await up.read() if up is not None and hasattr(up, "read") else b""
+    if form.get("remove"):
+        prof.delete_photo(obj.photo)
+        obj.photo = None
+        msg = "Photo removed"
+    else:
+        try:
+            obj.photo = prof.save_photo(kind, obj.id, data, obj.photo)
+        except ValueError as e:
+            flash(request, str(e), True)
+            return
+        msg = "Photo saved"
+    audit(db, user, "photo", kind, obj.id, msg)
+    db.commit()
+    flash(request, msg)
+
+
+@app.post("/teachers/{tid}/photo")
+async def teacher_photo(request: Request, tid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    t = db.get(Teacher, tid)
+    if t:
+        await _upload_photo(request, db, user, t, "teacher")
+    return go(f"/teachers/{tid}")
+
+
+@app.post("/students/{sid}/photo")
+async def student_photo(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    if st:
+        await _upload_photo(request, db, user, st, "student")
+    return go(f"/students/{sid}")
 
 
 @app.post("/teachers/{tid}/status")
@@ -500,27 +562,36 @@ def student_add(request: Request, cid: int, student_code: str = Form(), name: st
 @app.post("/classes/{cid}/students/import")
 async def student_import(request: Request, cid: int, file: UploadFile = File(), user: User = Depends(need_user),
                          db: Session = Depends(get_db)):
-    """Excel (.xlsx) with columns: student_code, name, [phone]. First row = header."""
+    """Excel (.xlsx): student_code, name, [phone, gender, date_of_birth, parent_name, parent_phone, address, email].
+    First row = header. Existing students (same ID) get their empty fields filled in, nothing is overwritten."""
     from openpyxl import load_workbook
     try:
         wb = load_workbook(io.BytesIO(await file.read()), read_only=True)
     except Exception:
         flash(request, "Could not read this file. Use an .xlsx Excel file.", True)
         return go(f"/classes/{cid}")
-    added = skipped = 0
+    added = skipped = updated = 0
+    cell = lambda row, i: (str(row[i]).strip() if len(row) > i and row[i] is not None and str(row[i]).strip() else None)
     for i, row in enumerate(wb.active.iter_rows(values_only=True)):
         if i == 0 or not row or not row[0] or not row[1]:
             continue
         code = str(row[0]).strip()
-        if db.scalar(select(Student).where(Student.student_code == code)):
-            skipped += 1
+        vals = {"phone": cell(row, 2), "gender": prof.gender(cell(row, 3)),
+                "dob": prof.parse_day(row[4] if len(row) > 4 else None), "parent_name": cell(row, 5),
+                "parent_phone": cell(row, 6), "address": cell(row, 7), "email": cell(row, 8)}
+        old = db.scalar(select(Student).where(Student.student_code == code))
+        if old:
+            filled = [k for k, v in vals.items() if v and not getattr(old, k)]
+            for k in filled:
+                setattr(old, k, vals[k])
+            updated += bool(filled)
+            skipped += not filled
             continue
-        db.add(Student(student_code=code, name=str(row[1]).strip(), class_id=cid, invite_token=ssf.new_token(),
-                       phone=str(row[2]) if len(row) > 2 and row[2] else None))
+        db.add(Student(student_code=code, name=str(row[1]).strip(), class_id=cid, invite_token=ssf.new_token(), **vals))
         added += 1
-    audit(db, user, "import", "student", None, f"class={cid} added={added} skipped={skipped}")
+    audit(db, user, "import", "student", None, f"class={cid} added={added} updated={updated} skipped={skipped}")
     db.commit()
-    flash(request, f"Imported {added} students, skipped {skipped} duplicates")
+    flash(request, f"Imported {added} new students, filled in details for {updated}, {skipped} unchanged")
     return go(f"/classes/{cid}")
 
 
@@ -645,8 +716,7 @@ def _dt(s: str) -> datetime | None:
 
 def _recalc(db, r: TeacherAttendance):
     rules = cfgs.get_rules(db)
-    slot = db.get(SessionSlot, r.slot_id)
-    st, en = ss.slot_bounds(slot, r.day)
+    st, en = ss.record_bounds(db, r)
     r.is_late, r.late_minutes = ss.calc_late(st, r.start_time, rules.late_after_min)
     if not r.is_late:
         r.late_minutes = 0
@@ -841,12 +911,15 @@ def student_edit_page(request: Request, sid: int, user: User = Depends(need_user
     if not st:
         return go("/classes")
     classes = db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)).all()
-    return render(request, "student_edit.html", user, db, s=st, classes=classes)
+    return render(request, "student_edit.html", user, db, s=st, classes=classes, week=sv.class_week(db, st.class_id),
+                  att=ssf.my_attendance(db, st, limit=12), missing=prof.student_missing(st))
 
 
 @app.post("/students/{sid}")
 def student_edit(request: Request, sid: int, student_code: str = Form(), name: str = Form(), phone: str = Form(""),
-                 class_id: int = Form(), lang: str = Form("km"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+                 class_id: int = Form(), lang: str = Form("km"), gender: str = Form(""), dob: str = Form(""),
+                 email: str = Form(""), address: str = Form(""), parent_name: str = Form(""), parent_phone: str = Form(""),
+                 note: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
     st = db.get(Student, sid)
     if not st:
         return go("/classes")
@@ -863,6 +936,9 @@ def student_edit(request: Request, sid: int, student_code: str = Form(), name: s
     before = f"{st.student_code} {st.name} class={st.class_id}"
     st.student_code, st.name, st.phone = code, name.strip(), phone.strip() or None
     st.class_id, st.lang = class_id, ("en" if lang == "en" else "km")
+    st.gender, st.dob, st.email = prof.gender(gender), prof.parse_day(dob), email.strip() or None
+    st.address, st.parent_name, st.parent_phone = address.strip() or None, parent_name.strip() or None, parent_phone.strip() or None
+    st.note = note.strip() or None
     audit(db, user, "update", "student", sid, f"{before} -> {st.student_code} {st.name} class={st.class_id}")
     db.commit()
     flash(request, "Student saved")
@@ -996,7 +1072,7 @@ async def rules_save(request: Request, user: User = Depends(need_user), db: Sess
             v = int(float(form.get(k, cfgs.DEFAULTS[k])))
         except ValueError:
             continue
-        v = max(0, min(v, 1 if k in ("auto_approve_invited", "notify_head", "reminders_enabled") else 10000))
+        v = max(0, min(v, 1 if k in cfgs.BOOL_KEYS else 23 if k == "report_daily_hour" else 10000))
         cfgs.set_value(db, k, v)
     audit(db, user, "update", "settings", None, "rules")
     db.commit()
@@ -1117,7 +1193,7 @@ def brand_logo():
     if f:
         return Response(f.read_bytes(), media_type={"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}[f.suffix[1:]],
                         headers={"Cache-Control": "no-cache"})
-    return Response((paths.resource("app", "web", "static", "logo.svg")).read_bytes(), media_type="image/svg+xml")
+    return Response((paths.resource("app", "web", "static", "logo.png")).read_bytes(), media_type="image/png")
 
 
 @app.get("/favicon.ico")
@@ -1301,3 +1377,216 @@ def reports_settings(request: Request, basis: str = Form("capped"), min_minutes:
     db.commit()
     flash(request, "Report settings saved")
     return go(request.headers.get("referer") or "/reports")
+
+
+# ---------------- academic calendar (v3.4) ----------------
+def _month(y: int, m: int) -> tuple[date, date]:
+    first = date(y, m, 1)
+    nxt = date(y + (m == 12), m % 12 + 1, 1)
+    return first, nxt - timedelta(days=1)
+
+
+@app.get("/calendar")
+def calendar_page(request: Request, month: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    today = ss.now_local().date()
+    try:
+        y, m = (int(x) for x in month.split("-")) if month else (today.year, today.month)
+        first, last = _month(y, m)
+    except ValueError:
+        first, last = _month(today.year, today.month)
+    events = ss.calendar_events(db, first, last)
+    holidays = {h.day: h for h in db.scalars(select(Holiday).where(Holiday.day >= first, Holiday.day <= last))}
+    start = first - timedelta(days=first.weekday())
+    weeks, d = [], start
+    while d <= last or d.weekday() != 0:
+        if d.weekday() == 0:
+            weeks.append([])
+        evs = [e for e in events if e.start <= d <= e.end]
+        weeks[-1].append({"d": d, "in": d.month == first.month, "today": d == today, "evs": evs,
+                          "holiday": holidays.get(d), "no_class": ss.no_class_reason(db, d)})
+        d += timedelta(days=1)
+    prev_m = (first - timedelta(days=1)).strftime("%Y-%m")
+    next_m = (last + timedelta(days=1)).strftime("%Y-%m")
+    all_events = db.scalars(select(CalendarEvent).order_by(CalendarEvent.start.desc())).all()
+    return render(request, "calendar.html", user, db, weeks=weeks, first=first, prev_m=prev_m, next_m=next_m,
+                  events=all_events, kinds=ss.CAL_KINDS, faculties=db.scalars(select(Faculty)).all())
+
+
+@app.post("/calendar/add")
+def calendar_add(request: Request, name: str = Form(), kind: str = Form("holiday"), start: str = Form(), end: str = Form(""),
+                 faculty_id: int = Form(0), note: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    a, b = prof.parse_day(start), prof.parse_day(end) or prof.parse_day(start)
+    if not a or not b or b < a or kind not in ss.CAL_KINDS or not name.strip():
+        flash(request, "Name, type and a valid date range are required (end on or after start)", True)
+        return go("/calendar")
+    e = CalendarEvent(name=name.strip(), kind=kind, start=a, end=b, faculty_id=faculty_id or None, note=note.strip() or None)
+    db.add(e)
+    db.flush()
+    audit(db, user, "create", "calendar", e.id, f"{kind} {a}->{b} {name}")
+    db.commit()
+    flash(request, f"Added: {e.name}")
+    return go(f"/calendar?month={a:%Y-%m}")
+
+
+@app.post("/calendar/{eid}/delete")
+def calendar_delete(request: Request, eid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    e = db.get(CalendarEvent, eid)
+    if e:
+        audit(db, user, "delete", "calendar", eid, f"{e.kind} {e.start}->{e.end} {e.name}")
+        db.delete(e)
+        db.commit()
+        flash(request, "Calendar entry deleted")
+    return go("/calendar")
+
+
+CAL_HEAD = ["name", "type", "start (YYYY-MM-DD)", "end (YYYY-MM-DD)", "faculty (empty = all)", "note"]
+
+
+@app.get("/calendar/template.xlsx")
+def calendar_template(user: User = Depends(need_user), db: Session = Depends(get_db)):
+    from openpyxl import Workbook
+    from openpyxl.worksheet.datavalidation import DataValidation
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Calendar"
+    ws.append(CAL_HEAD)
+    rows = db.scalars(select(CalendarEvent).order_by(CalendarEvent.start)).all()
+    F = {f.id: f.name_en for f in db.scalars(select(Faculty))}
+    for e in rows:
+        ws.append([e.name, e.kind, e.start, e.end, F.get(e.faculty_id, ""), e.note or ""])
+    if not rows:
+        y = ss.now_local().year
+        ws.append(["Semester 1", "semester", date(y, 1, 5), date(y, 5, 30), "", "example - edit or delete"])
+        ws.append(["Khmer New Year", "holiday", date(y, 4, 14), date(y, 4, 16), "", "example"])
+        ws.append(["Final exams", "exam", date(y, 5, 18), date(y, 5, 29), "", "example"])
+    dv = DataValidation(type="list", formula1='"' + ",".join(ss.CAL_KINDS) + '"', allow_blank=False)
+    ws.add_data_validation(dv)
+    dv.add("B2:B1000")
+    for col, w in zip("ABCDEF", (30, 12, 18, 18, 24, 30)):
+        ws.column_dimensions[col].width = w
+    help_ = wb.create_sheet("Help")
+    for k, v in ss.CAL_KINDS.items():
+        help_.append([k, v])
+    help_.append([])
+    help_.append(["faculty", "Exact faculty name: " + ", ".join(F.values())])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return xlsx(buf.getvalue(), "academic_calendar.xlsx")
+
+
+@app.post("/calendar/import")
+async def calendar_import(request: Request, file: UploadFile = File(), replace: str = Form(""),
+                          user: User = Depends(need_user), db: Session = Depends(get_db)):
+    """All rows are checked first; nothing is saved unless every row is valid."""
+    from openpyxl import load_workbook
+    try:
+        wb = load_workbook(io.BytesIO(await file.read()), read_only=True, data_only=True)
+    except Exception:
+        flash(request, "Could not read this file. Use the .xlsx template.", True)
+        return go("/calendar")
+    F = {f.name_en.lower(): f.id for f in db.scalars(select(Faculty))}
+    new, errors = [], []
+    for i, row in enumerate(wb.active.iter_rows(values_only=True), start=1):
+        if i == 1 or not row or not any(row):
+            continue
+        row = list(row) + [None] * 6
+        name, kind = str(row[0] or "").strip(), str(row[1] or "").strip().lower()
+        a, b = prof.parse_day(row[2]), prof.parse_day(row[3]) or prof.parse_day(row[2])
+        fac = str(row[4] or "").strip()
+        fid = F.get(fac.lower()) if fac else None
+        if not name or kind not in ss.CAL_KINDS or not a or not b or b < a or (fac and not fid):
+            errors.append(f"row {i}: " + ("name missing" if not name else f"type must be one of {', '.join(ss.CAL_KINDS)}"
+                          if kind not in ss.CAL_KINDS else f"unknown faculty '{fac}'" if fac and not fid else "invalid dates"))
+            continue
+        new.append(CalendarEvent(name=name, kind=kind, start=a, end=b, faculty_id=fid, note=str(row[5]).strip() if row[5] else None))
+    if errors:
+        flash(request, f"Nothing imported - fix {len(errors)} row(s): " + "; ".join(errors[:6]), True)
+        return go("/calendar")
+    if replace:
+        for e in db.scalars(select(CalendarEvent)):
+            db.delete(e)
+    db.add_all(new)
+    audit(db, user, "import", "calendar", None, f"{len(new)} rows replace={bool(replace)}")
+    db.commit()
+    flash(request, f"Imported {len(new)} calendar entries")
+    return go("/calendar")
+
+
+# ---------------- search: find any teacher / student / class quickly ----------------
+@app.get("/search")
+def search(request: Request, q: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    q = q.strip()
+    res = {"teachers": [], "students": [], "classes": []}
+    if len(q) >= 2:
+        like = f"%{q}%"
+        res["teachers"] = db.scalars(select(Teacher).where(
+            Teacher.name.ilike(like) | Teacher.teacher_code.ilike(like) | Teacher.phone.ilike(like) | Teacher.email.ilike(like))
+            .order_by(Teacher.name).limit(50)).all()
+        res["students"] = db.scalars(select(Student).where(
+            Student.name.ilike(like) | Student.student_code.ilike(like) | Student.phone.ilike(like) | Student.parent_phone.ilike(like))
+            .order_by(Student.name).limit(100)).all()
+        res["classes"] = db.scalars(select(ClassGroup).where(ClassGroup.name.ilike(like)).limit(30)).all()
+    if len(res["teachers"]) == 1 and not res["students"] and not res["classes"]:
+        return go(f"/teachers/{res['teachers'][0].id}")
+    if len(res["students"]) == 1 and not res["teachers"] and not res["classes"]:
+        return go(f"/students/{res['students'][0].id}")
+    return render(request, "search.html", user, db, q=q, res=res)
+
+
+# ---------------- schedule check: is every teacher / class schedule complete and correct? ----------------
+@app.get("/timetable/check")
+def timetable_check(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    have_t = {e.teacher_id for e in db.scalars(select(TimetableEntry))}
+    have_c = {e.class_id for e in db.scalars(select(TimetableEntry))}
+    per_t = dict(db.execute(select(TimetableEntry.teacher_id, func.count()).group_by(TimetableEntry.teacher_id)).all())
+    teachers = db.scalars(select(Teacher).order_by(Teacher.faculty_id, Teacher.name)).all()
+    classes = db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)).all()
+    nstu = dict(db.execute(select(Student.class_id, func.count()).group_by(Student.class_id)).all())
+    nreg = dict(db.execute(select(Student.class_id, func.count()).where(Student.registered_at.is_not(None))
+                           .group_by(Student.class_id)).all())
+    nlinked = dict(db.execute(select(Student.class_id, func.count()).where(Student.telegram_id.is_not(None))
+                              .group_by(Student.class_id)).all())
+    return render(request, "timetable_check.html", user, db, conflicts=sv.conflicts(db),
+                  no_sched_t=[t for t in teachers if t.id not in have_t], no_sched_c=[c for c in classes if c.id not in have_c],
+                  not_linked=[t for t in teachers if not t.telegram_id and t.id in have_t],
+                  teachers=teachers, per_t=per_t, classes=classes, nstu=nstu, nreg=nreg, nlinked=nlinked,
+                  no_calendar=not db.scalar(select(CalendarEvent).where(CalendarEvent.kind == "semester").limit(1)))
+
+
+# ---------------- daily report ----------------
+@app.get("/reports/daily")
+def daily_page(request: Request, day: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = prof.parse_day(day) or ss.now_local().date()
+    return render(request, "daily.html", user, db, s=rd.summary(db, d), day=d, rules=cfgs.get_rules(db),
+                  admins=tgs.admin_chat_ids(db))
+
+
+@app.get("/reports/daily.xlsx")
+def daily_xlsx(day: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = prof.parse_day(day) or ss.now_local().date()
+    return xlsx(rd.xlsx(rd.summary(db, d)), f"daily_report_{d}.xlsx")
+
+
+@app.post("/reports/daily/send")
+def daily_send(request: Request, day: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    d = prof.parse_day(day) or ss.now_local().date()
+    res = rd.send(db, d)
+    ok = [r for r in res if r[1]]
+    audit(db, user, "send_report", "telegram", None, f"daily {d}: {len(ok)}/{len(res)} ok")
+    db.commit()
+    if ok and len(ok) == len(res):
+        flash(request, "Daily report sent to " + ", ".join(r[0] for r in ok))
+    else:
+        flash(request, "Telegram: " + "; ".join(f"{r[0]}: {r[2]}" for r in res if not r[1]), True)
+    return go(f"/reports/daily?day={d}")
+
+
+@app.post("/reports/daily/settings")
+def daily_settings(request: Request, on: str = Form(""), hour: int = Form(18), user: User = Depends(need_user),
+                   db: Session = Depends(get_db)):
+    cfgs.set_value(db, "report_daily", 1 if on else 0)
+    cfgs.set_value(db, "report_daily_hour", max(0, min(hour, 23)))
+    audit(db, user, "update", "settings", None, f"daily report on={bool(on)} hour={hour}")
+    db.commit()
+    flash(request, "Daily report settings saved")
+    return go("/reports/daily")

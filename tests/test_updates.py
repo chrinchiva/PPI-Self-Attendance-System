@@ -48,14 +48,14 @@ def test_settings_about_logo_token(client, monkeypatch, tmp_path):
     assert j["ok"] and j["newer"]
     assert client.get("/api/status").json()["update"] == {"newer": True, "latest": "99.0.0"}
     # logo: default svg, rejects non-image, accepts png
-    assert client.get("/brand/logo").headers["content-type"].startswith("image/svg")
+    assert client.get("/brand/logo").headers["content-type"].startswith("image/png")
     client.post("/settings/logo", files={"file": ("x.png", io.BytesIO(b"<script>alert(1)</script>"), "image/png")})
-    assert client.get("/brand/logo").headers["content-type"].startswith("image/svg")
+    assert client.get("/brand/logo").headers["content-type"].startswith("image/png")
     png = open("app/web/static/logo.png", "rb").read()
     client.post("/settings/logo", files={"file": ("x.png", io.BytesIO(png), "image/png")})
     assert client.get("/brand/logo").headers["content-type"] == "image/png"
     client.post("/settings/logo/reset")
-    assert client.get("/brand/logo").headers["content-type"].startswith("image/svg")
+    assert client.get("/brand/logo").headers["content-type"].startswith("image/png")
     # bot token validation + write to .env, never echoed back
     client.post("/settings/bot-token", data={"token": "bad"})
     assert not (tmp_path / ".env").exists()

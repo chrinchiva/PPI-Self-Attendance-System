@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_ui.html" import icon %}{% block h1 %}{{ nav.timetable }}{% endblock %}{% block body %}
 <div class="card" style="margin-bottom:1rem"><h2>Teaching schedule via Excel</h2>
-<div class="row"><a class="btn s" href="/timetable/template.xlsx">{{ icon('download') }} Download blank template (with dropdowns)</a><a class="btn s" href="/timetable/export.xlsx">{{ icon('download') }} Export current schedule</a><span class="sp"></span>
+<div class="row"><a class="btn s" href="/timetable/template.xlsx">{{ icon('download') }} Download blank template (with dropdowns)</a><a class="btn s" href="/timetable/export.xlsx">{{ icon('download') }} Export current schedule</a><a class="btn s" href="/timetable/check">{{ icon('check') }} Schedule check</a><span class="sp"></span>
 <form method="post" action="/timetable/import" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".xlsx" required>
 <label style="display:flex;gap:.3rem;align-items:center;font-size:.85rem"><input type="checkbox" name="replace" value="1"> replace ALL existing schedule</label><button class="btn">{{ icon('upload') }} Import</button></form></div>
 <small style="color:var(--muted)">Admins fill one row per teacher/day/session. The import checks everything first and applies nothing if any row has a problem.</small></div>

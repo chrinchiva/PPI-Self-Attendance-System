@@ -3,7 +3,7 @@ from datetime import datetime, date, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..config import config
-from ..models import SessionSlot, TimetableEntry, Holiday
+from ..models import SessionSlot, TimetableEntry, Holiday, CalendarEvent, TeacherAttendance
 
 # (shift, first start, count). Each session is 90 min. Morning start is an ASSUMPTION (edit in Settings).
 DEFAULT_SHIFTS = [("morning", time(7, 0), 3), ("afternoon", time(14, 0), 2), ("evening", time(17, 30), 2)]
@@ -28,8 +28,37 @@ def seed_slots(db: Session, session_min: int = SESSION_MIN) -> int:
     return n
 
 
-def is_holiday(db: Session, day: date) -> bool:
-    return db.scalar(select(Holiday).where(Holiday.day == day)) is not None
+NO_CLASS_KINDS = ("holiday", "break", "exam")
+CAL_KINDS = {"semester": "Semester / teaching term", "holiday": "Holiday (no class)", "break": "Break / vacation (no class)",
+             "exam": "Exam period (no regular class)", "event": "Event (information only)"}
+
+
+def calendar_events(db: Session, start: date, end: date, faculty_id: int | None = None) -> list[CalendarEvent]:
+    """Events overlapping [start, end]; faculty_id given -> institute-wide + that faculty's events."""
+    q = select(CalendarEvent).where(CalendarEvent.start <= end, CalendarEvent.end >= start).order_by(CalendarEvent.start)
+    rows = list(db.scalars(q))
+    return [e for e in rows if faculty_id is None or e.faculty_id in (None, faculty_id)]
+
+
+def no_class_reason(db: Session, day: date, faculty_id: int | None = None) -> str | None:
+    """Why there is no regular teaching on this day (None = normal teaching day).
+    Sources: Settings > Holidays (single days) and the academic calendar."""
+    h = db.scalar(select(Holiday).where(Holiday.day == day))
+    if h is not None:
+        return h.name or "Holiday"
+    mine = lambda e: e.faculty_id is None or e.faculty_id == faculty_id  # institute-wide, or this faculty
+    evs = [e for e in calendar_events(db, day, day) if mine(e)]
+    for e in evs:
+        if e.kind in NO_CLASS_KINDS:
+            return e.name or CAL_KINDS[e.kind]
+    if any(mine(e) for e in db.scalars(select(CalendarEvent).where(CalendarEvent.kind == "semester"))):
+        if not any(e.kind == "semester" for e in evs):
+            return "Outside the semester"
+    return None
+
+
+def is_holiday(db: Session, day: date, faculty_id: int | None = None) -> bool:
+    return no_class_reason(db, day, faculty_id) is not None
 
 
 def slot_bounds(slot: SessionSlot, day: date) -> tuple[datetime, datetime]:
@@ -67,3 +96,51 @@ def calc_duration_min(start: datetime, end: datetime) -> int:
 def calc_early_end(slot_end: datetime, end: datetime, early_min: int | None = None) -> bool:
     limit = config.early_end_min if early_min is None else early_min
     return (slot_end - end) > timedelta(minutes=limit)
+
+
+# ----------------------------------------------------------------- double periods (one scan = consecutive sessions)
+def block_slots(db: Session, teacher_id: int, class_id: int, subject_id: int, day: date, first: SessionSlot) -> list[SessionSlot]:
+    """first + the following timetable slots that continue the same class and subject for this teacher on this weekday
+    (same shift, next session number). Returns [first] when there is no double period."""
+    entries = {e.slot_id for e in db.scalars(select(TimetableEntry).where(
+        TimetableEntry.teacher_id == teacher_id, TimetableEntry.weekday == day.weekday(),
+        TimetableEntry.class_id == class_id, TimetableEntry.subject_id == subject_id))}
+    by_key = {(s.shift, s.number): s for s in db.scalars(select(SessionSlot))}
+    out, cur = [first], first
+    while True:
+        nxt = by_key.get((cur.shift, cur.number + 1))
+        if nxt is None or nxt.id not in entries or nxt.start < cur.end:
+            return out
+        out.append(nxt)
+        cur = nxt
+
+
+def end_slot(db: Session, rec: TeacherAttendance) -> SessionSlot:
+    return db.get(SessionSlot, rec.end_slot_id or rec.slot_id)
+
+
+def record_bounds(db: Session, rec: TeacherAttendance) -> tuple[datetime, datetime]:
+    """Scheduled start of the first slot .. scheduled end of the last slot this record covers."""
+    return (datetime.combine(rec.day, db.get(SessionSlot, rec.slot_id).start),
+            datetime.combine(rec.day, end_slot(db, rec).end))
+
+
+def covered_slot_ids(db: Session, rec: TeacherAttendance) -> set[int]:
+    first, last = db.get(SessionSlot, rec.slot_id), end_slot(db, rec)
+    if last.id == first.id:
+        return {first.id}
+    return {s.id for s in db.scalars(select(SessionSlot).where(
+        SessionSlot.shift == first.shift, SessionSlot.number >= first.number, SessionSlot.number <= last.number))}
+
+
+def records_by_slot(db: Session, teacher_id: int, day: date) -> dict[int, TeacherAttendance]:
+    """{slot_id: record} for every slot covered by the teacher's records that day (double periods map both slots)."""
+    out = {}
+    for r in db.scalars(select(TeacherAttendance).where(TeacherAttendance.teacher_id == teacher_id, TeacherAttendance.day == day)):
+        for sid in covered_slot_ids(db, r):
+            out.setdefault(sid, r)
+    return out
+
+
+def slot_text(db: Session, rec: TeacherAttendance) -> str:
+    return rec.slots_label

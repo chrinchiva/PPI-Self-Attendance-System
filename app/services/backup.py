@@ -1,4 +1,6 @@
-"""Local backup: consistent SQLite snapshot + zip, keep last N. (Google Drive / Synology adapters come in M4.)"""
+"""Local backup: consistent SQLite snapshot + profile photos in one zip, keep last N; optional copies to a folder / WebDAV.
+
+Zip layout: ppi_attendance.db, photos/<file>. To restore, put the database in data/ and the photos in data/photos/."""
 import os
 import sqlite3
 import zipfile
@@ -28,6 +30,11 @@ def backup_now(keep: int = 30) -> str | None:
     out = f"{BACKUP_DIR}/ppi_{stamp}.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(snap, "ppi_attendance.db")
+        photos = paths.DATA_DIR / "photos"  # teacher + student profile photos (v3.4)
+        if photos.is_dir():
+            for f in sorted(photos.iterdir()):
+                if f.is_file():
+                    z.write(f, f"photos/{f.name}", compress_type=zipfile.ZIP_STORED)  # JPG/PNG are already compressed
     os.remove(snap)
     files = sorted(f for f in os.listdir(BACKUP_DIR) if f.startswith("ppi_") and f.endswith(".zip"))
     for old in files[:-keep]:

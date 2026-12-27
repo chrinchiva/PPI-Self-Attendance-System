@@ -94,11 +94,12 @@ def class_label(c: ClassGroup | None) -> str:
 
 
 # ----------------------------------------------------------------- teacher report
-def counted_minutes(r: TeacherAttendance, slot: SessionSlot, cfg: ReportCfg) -> int:
+def counted_minutes(r: TeacherAttendance, slot: SessionSlot, cfg: ReportCfg, last: SessionSlot | None = None) -> int:
+    """last = final slot of a double period (scheduled window runs from slot.start to last.end)."""
     if r.end_time is None:
         return 0
     s_start = datetime.combine(r.day, slot.start)
-    s_end = datetime.combine(r.day, slot.end)
+    s_end = datetime.combine(r.day, (last or slot).end)
     sched = max(0, int((s_end - s_start).total_seconds() // 60))
     if cfg.basis == "scheduled":
         m = sched
@@ -132,10 +133,10 @@ def teacher_rows(db: Session, start: date | None, end: date | None, cfg: ReportC
         t = T.get(r.teacher_id)
         if not t or (faculty_id and t.faculty_id != faculty_id):
             continue
-        m = counted_minutes(r, L[r.slot_id], cfg)
+        m = counted_minutes(r, L[r.slot_id], cfg, L.get(r.end_slot_id))
         rows.append({"day": r.day, "teacher_id": t.id, "teacher": t.name, "code": t.teacher_code, "faculty": t.faculty.name_en,
                      "class": class_label(C.get(r.class_id)), "subject": S[r.subject_id].name if r.subject_id in S else "",
-                     "slot": L[r.slot_id].label, "start": r.start_time, "end": r.end_time, "status": r.status,
+                     "slot": r.slots_label, "start": r.start_time, "end": r.end_time, "status": r.status,
                      "late_min": r.late_minutes if r.is_late else 0, "minutes": m,
                      "flag": "no check-out" if r.end_time is None else ("auto-closed" if r.status == "auto_closed" else "")})
     return rows
@@ -214,7 +215,7 @@ def student_rows(db: Session, start: date | None, end: date | None, class_id: in
             continue
         rows.append({"day": m.day, "student_id": st.id, "code": st.student_code, "student": st.name, "class": class_label(c),
                      "subject": S[ta.subject_id].name if ta.subject_id in S else "",
-                     "teacher": T[ta.teacher_id].name if ta.teacher_id in T else "", "slot": L[ta.slot_id].label,
+                     "teacher": T[ta.teacher_id].name if ta.teacher_id in T else "", "slot": ta.slots_label,
                      "status": m.status, "how": "self 📍" if m.method == "self" else "teacher", "note": m.note or ""})
     return rows
 

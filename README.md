@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (40 tests)
+`python -m pytest -q`  (77 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -65,3 +65,14 @@ See `RELEASING.md` to build and publish versions.
 - Export **Excel** or **PDF** (Khmer + English), or **Send to admin on Telegram** (admins = teachers with role Admin who joined the bot). Optional automatic weekly/monthly send (Reports -> Calculation & automatic sending).
 - Teaching time is **settable**: scheduled window only (late deducted, overtime not counted - default), actual check-in..out, or full scheduled length; minimum minutes; "1 period = N minutes".
 - **Backup destinations** (Settings -> Backup): local (always), another folder (Synology drive, Google Drive for desktop, USB) and Synology WebDAV. See `deploy/WHERE_TO_RUN.md` (PC vs NAS) and `Dockerfile` / `docker-compose.yml` to run on a Synology NAS.
+
+## v3.4 - Double periods, too-late rule, profiles, academic calendar, daily report
+- **Double period = one scan**: same teacher + class + subject in consecutive sessions (e.g. Morning 1 + 2) -> the teacher checks in once; the record covers both sessions, check-out/auto-close/reports use the end of the 2nd session. Switch off in Settings -> Rules.
+- **Too late = blocked**: more than 30 min (Settings -> Rules -> *Too late*) after the start, check-in is refused and head/admins are alerted. In a double period the teacher can still start the 2nd part. Admins can add a manual record with a reason.
+- **On time / late alerts**: reminder before the session, "starts now", "you are late", last call 5 min before check-in closes, "missed". The check-in reply says 🟢 on time or ⚠️ late N min, and the faculty head + admins get late / blocked alerts.
+- **Teacher profile**: gender, date of birth, email, address, position, degree, specialty, hire date, note, photo (web upload, or the teacher sends it in Telegram via 👤 My profile).
+- **Student registration**: after scanning the QR card the bot asks gender, date of birth, phone, parent/guardian, parent phone, address and a photo (steps can be skipped; **📝 Complete registration** to finish later). Admins can edit everything on the student page or import it from Excel (extra columns).
+- **Academic Calendar** (sidebar): semesters, holidays, breaks, exam periods (whole institute or one faculty), month view, Excel template + import. No-class days have no reminders and nobody is counted missing.
+- **Daily Report** (sidebar): on time / late / missed / on leave / students per class; Excel; send to admins on Telegram now or automatically every day at a set hour.
+- **Schedules**: 🗓 My schedule in the bot for teachers and students, weekly schedule on teacher/student pages, search box in the top bar, and **Timetable -> Schedule check** (double bookings, teachers/classes without schedule, not on Telegram, registration progress). How to collect schedules: `docs/SCHEDULE_GUIDE.md`.
+- Upgrade: install as usual; the database adds the new columns and the calendar table by itself.

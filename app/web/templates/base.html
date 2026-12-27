@@ -2,7 +2,7 @@
 <html lang="{{ lang }}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}PPI Attendance{% endblock %}</title>
-<link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="alternate icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="icon" href="/static/logo.png" type="image/png"><link rel="alternate icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="stylesheet" href="/static/app.css"><script src="/static/app.js"></script>
 {% block head %}{% endblock %}</head>
@@ -13,8 +13,8 @@
 <aside class="side">
  <div class="brand"><img class="logo" src="{{ logo_url() }}" alt=""><span>PPI Attendance</span></div>
  <nav class="nav">
- {% for key,url,ic in [('dashboard','/','home'),('teachers','/teachers','users'),('classes','/classes','book'),('subjects','/subjects','layers'),('timetable','/timetable','calendar'),('attendance','/attendance','clock'),('sattend','/student-attendance','usercheck'),('reports','/reports','activity'),('leave','/leave','send'),('map','/map','map'),('settings','/settings','settings'),('audit','/audit','shield')] %}
-  <a href="{{ url }}" class="{{ 'on' if (path==url or (url!='/' and path.startswith(url))) }}">{{ icon(ic) }}<span>{{ nav[key] }}</span>
+ {% for key,url,ic in [('dashboard','/','home'),('teachers','/teachers','users'),('classes','/classes','book'),('subjects','/subjects','layers'),('timetable','/timetable','calendar'),('calendar','/calendar','calendar'),('attendance','/attendance','clock'),('sattend','/student-attendance','usercheck'),('reports','/reports','activity'),('daily','/reports/daily','file'),('leave','/leave','send'),('map','/map','map'),('settings','/settings','settings'),('audit','/audit','shield')] %}
+  <a href="{{ url }}" class="{{ 'on' if (path==url or (url not in ('/','/reports') and path.startswith(url)) or (url=='/reports' and path=='/reports')) }}">{{ icon(ic) }}<span>{{ nav[key] }}</span>
   {% if key=='teachers' and alerts.teachers %}<b class="cnt">{{ alerts.teachers }}</b>{% endif %}{% if key=='leave' and alerts.leave %}<b class="cnt">{{ alerts.leave }}</b>{% endif %}</a>
  {% endfor %}
  </nav>
@@ -22,6 +22,7 @@
 </aside>
 <div class="main">
  <header class="top"><h1>{% block h1 %}{% endblock %}</h1><span class="sp"></span>
+  <form action="/search" class="search" style="margin:0"><input class="inp" name="q" placeholder="Search teacher / student…" style="width:15rem"></form>
   <a class="chip {{ 'ok' if bot.online else 'bad' }}" id="botChip" href="/" title="Telegram bot status"><span class="dot {{ '' if bot.online else 'off' }}"></span> {{ 'Bot online' if bot.online else 'Bot OFFLINE' }}</a>
   <a class="chip ok" id="updChip" href="/settings#about" style="display:none"></a>
   <span class="chip" id="liveChip"><span class="dot"></span> <span id="clock"></span></span>

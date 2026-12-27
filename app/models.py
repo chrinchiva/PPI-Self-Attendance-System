@@ -27,6 +27,17 @@ class Teacher(Base):
     lang: Mapped[str] = mapped_column(String(3), default="km")
     invite_token: Mapped[str | None] = mapped_column(String(40), nullable=True)
     notify: Mapped[bool] = mapped_column(Boolean, default=True)  # reminders on/off
+    # profile (v3.4)
+    gender: Mapped[str | None] = mapped_column(String(10), nullable=True)  # male|female|other
+    dob: Mapped[date | None] = mapped_column(Date, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    position: Mapped[str | None] = mapped_column(String(80), nullable=True)  # e.g. Lecturer, Head of department
+    degree: Mapped[str | None] = mapped_column(String(80), nullable=True)  # e.g. Master of Engineering
+    specialty: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo: Mapped[str | None] = mapped_column(String(80), nullable=True)  # file name in data/photos
     faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
 
 
@@ -116,10 +127,25 @@ class TeacherAttendance(Base):
     out_lat: Mapped[float | None] = mapped_column(Float)
     out_lng: Mapped[float | None] = mapped_column(Float)
     out_distance_m: Mapped[float | None] = mapped_column(Float)
+    # double period: one scan covers consecutive sessions of the same class+subject; last slot covered (None = slot_id only)
+    end_slot_id: Mapped[int | None] = mapped_column(ForeignKey("session_slots.id"), nullable=True)
     method: Mapped[str] = mapped_column(String(10), default="gps")  # gps|qr|manual
     flags: Mapped[str] = mapped_column(String(200), default="")  # comma list: low_accuracy,same_coords,...
     note: Mapped[str | None] = mapped_column(Text)
     __table_args__ = (UniqueConstraint("teacher_id", "day", "slot_id", name="uq_teacher_day_slot"),)
+
+    @property
+    def slots_label(self) -> str:
+        """'Morning 1 · 07:00-08:30', or for a double period 'Morning 1+2 · 07:00-10:00'."""
+        from sqlalchemy.orm import object_session
+        db = object_session(self)
+        if db is None:
+            return ""
+        first = db.get(SessionSlot, self.slot_id)
+        last = db.get(SessionSlot, self.end_slot_id) if self.end_slot_id else None
+        if not last or last.id == first.id:
+            return first.label
+        return f"{first.shift.title()} {first.number}+{last.number} · {first.start:%H:%M}-{last.end:%H:%M}"
 
 
 class Setting(Base):
@@ -149,6 +175,16 @@ class Student(Base):
     telegram_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)
     invite_token: Mapped[str | None] = mapped_column(String(40), nullable=True)  # printed on the student's QR card
     lang: Mapped[str] = mapped_column(String(3), default="km")
+    # registration / profile (v3.4) - filled by the student in Telegram or by admin on the web
+    gender: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    dob: Mapped[date | None] = mapped_column(Date, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(250), nullable=True)
+    parent_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    parent_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    photo: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    registered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # profile completed in Telegram
     klass: Mapped[ClassGroup] = relationship(foreign_keys=[class_id])
 
 
@@ -216,3 +252,17 @@ class ReminderLog(Base):
     slot_id: Mapped[int] = mapped_column(Integer)
     kind: Mapped[str] = mapped_column(String(15))
     __table_args__ = (UniqueConstraint("teacher_id", "day", "slot_id", "kind", name="uq_reminder"),)
+
+
+class CalendarEvent(Base):
+    """Academic calendar entered by admin. kind:
+    semester = teaching term (if any semester exists, days outside every semester have no classes),
+    holiday / break / exam = no regular classes, event = information only."""
+    __tablename__ = "calendar_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(150))
+    kind: Mapped[str] = mapped_column(String(12), default="holiday")
+    start: Mapped[date] = mapped_column(Date, index=True)
+    end: Mapped[date] = mapped_column(Date)
+    faculty_id: Mapped[int | None] = mapped_column(ForeignKey("faculties.id"), nullable=True)  # None = whole institute
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)

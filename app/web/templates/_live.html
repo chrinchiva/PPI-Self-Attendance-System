@@ -20,7 +20,7 @@
 {% endfor %}</div>
 <div class="grid g2" style="grid-template-columns:2fr 1fr;align-items:start">
 <div class="card"><h2>Today's records</h2><div class="scroll"><table class="tbl"><thead><tr><th>Teacher</th><th>Session</th><th>Class</th><th>Start</th><th>End</th><th>Status</th><th>Dist.</th></tr></thead><tbody>
-{% for x in rows %}<tr class="{{ 'flash' if x.new }}"><td><b>{{ x.t.name }}</b></td><td>{{ x.slot.label }}</td><td>{{ x.cls.name if x.cls }}</td>
+{% for x in rows %}<tr class="{{ 'flash' if x.new }}"><td><b>{{ x.t.name }}</b></td><td>{{ x.r.slots_label }}</td><td>{{ x.cls.name if x.cls }}</td>
 <td>{{ x.r.start_time.strftime('%H:%M') }} {% if x.r.is_late %}{{ badge('late','+'~x.r.late_minutes~'m') }}{% endif %}</td>
 <td>{{ x.r.end_time.strftime('%H:%M') if x.r.end_time else '-' }}</td><td>{{ badge(x.r.status) }}{% if x.r.missing_checkout %} {{ badge('late','no check-out') }}{% endif %}{% if x.r.flags %} <span class="badge b-warn" title="{{ x.r.flags }}">flag</span>{% endif %}</td>
 <td>{{ x.r.in_distance_m|round|int if x.r.in_distance_m is not none }} m</td></tr>

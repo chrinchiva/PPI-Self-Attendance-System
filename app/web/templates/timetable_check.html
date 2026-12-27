@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block h1 %}Schedule check{% endblock %}{% block body %}
+<p style="color:var(--muted)">Use this page after every schedule import: each item below means a teacher or student would see a wrong or empty schedule in Telegram.</p>
+<div class="grid g2" style="margin-bottom:1rem;align-items:start">
+<div class="card" style="border-left:4px solid {{ 'var(--danger)' if conflicts else 'var(--ok)' }}"><h2>Double bookings ({{ conflicts|length }})</h2>
+{% for c in conflicts %}<div>❌ {{ c }}</div>{% else %}✅ No teacher or class is booked twice in the same session.{% endfor %}</div>
+<div class="card" style="border-left:4px solid {{ 'var(--warn)' if no_calendar else 'var(--ok)' }}"><h2>Academic calendar</h2>
+{% if no_calendar %}⚠️ No semester entered - classes are expected every week of the year. <a href="/calendar">Enter the semesters</a>.{% else %}✅ Semesters are entered.{% endif %}</div>
+<div class="card" style="border-left:4px solid {{ 'var(--warn)' if no_sched_t else 'var(--ok)' }}"><h2>Teachers without a schedule ({{ no_sched_t|length }})</h2>
+{% for t in no_sched_t %}<a class="chip" href="/teachers/{{ t.id }}">{{ t.teacher_code }} {{ t.name }}</a> {% else %}✅ Every teacher has classes.{% endfor %}</div>
+<div class="card" style="border-left:4px solid {{ 'var(--warn)' if no_sched_c else 'var(--ok)' }}"><h2>Classes without a schedule ({{ no_sched_c|length }})</h2>
+{% for c in no_sched_c %}<a class="chip" href="/timetable?class_id={{ c.id }}">{{ class_label(c) }}</a> {% else %}✅ Every class has sessions.{% endfor %}</div>
+<div class="card" style="border-left:4px solid {{ 'var(--warn)' if not_linked else 'var(--ok)' }}"><h2>Scheduled teachers not on Telegram ({{ not_linked|length }})</h2>
+{% for t in not_linked %}<a class="chip" href="/teachers/{{ t.id }}">{{ t.teacher_code }} {{ t.name }}</a> {% else %}✅ All scheduled teachers can receive reminders.{% endfor %}
+{% if not_linked %}<p><a href="/teachers/invites.xlsx">Export invite links</a> and send them.</p>{% endif %}</div>
+</div>
+<div class="grid g2" style="align-items:start">
+<div class="card scroll"><h2>Sessions per teacher</h2><table class="tbl"><thead><tr><th>Teacher</th><th>Faculty</th><th>Sessions / week</th></tr></thead><tbody>
+{% for t in teachers %}<tr><td><a href="/teachers/{{ t.id }}">{{ t.name }}</a></td><td>{{ t.faculty.name_en }}</td><td>{{ per_t.get(t.id, 0) }}</td></tr>{% endfor %}</tbody></table></div>
+<div class="card scroll"><h2>Students per class</h2><table class="tbl"><thead><tr><th>Class</th><th>Students</th><th>On Telegram</th><th>Registered</th></tr></thead><tbody>
+{% for c in classes %}{% set n = nstu.get(c.id, 0) %}<tr><td><a href="/classes/{{ c.id }}">{{ class_label(c) }}</a></td><td>{{ n }}</td><td>{{ nlinked.get(c.id, 0) }}</td>
+<td>{{ nreg.get(c.id, 0) }}{% if n %} ({{ (100*nreg.get(c.id, 0)/n)|round|int }}%){% endif %}</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}

@@ -32,6 +32,24 @@ def send_document(chat_id: int, data: bytes, filename: str, caption: str = "", t
         return False, f"HTTP {r.status_code}"
 
 
+def send_message(chat_id: int, text: str, token: str | None = None, html: bool = False, timeout: float = 20.0) -> tuple[bool, str]:
+    token = token or config.bot_token
+    if not token:
+        return False, "No bot token set (Settings -> About & Updates)."
+    data = {"chat_id": str(chat_id), "text": text[:4096]}
+    if html:
+        data["parse_mode"] = "HTML"
+    try:
+        r = httpx.post(f"https://api.telegram.org/bot{token}/sendMessage", timeout=timeout, data=data)
+    except httpx.HTTPError as e:
+        return False, f"network error ({e.__class__.__name__})"
+    try:
+        j = r.json()
+    except ValueError:
+        return False, f"HTTP {r.status_code}"
+    return (True, "sent") if r.status_code == 200 and j.get("ok") else (False, j.get("description", f"HTTP {r.status_code}"))
+
+
 def send_to_admins(db: Session, files: list[tuple[str, bytes]], caption: str) -> list[tuple[str, bool, str]]:
     """files = [(filename, bytes)]; returns [(admin name, ok, message)]."""
     admins = admin_chat_ids(db)

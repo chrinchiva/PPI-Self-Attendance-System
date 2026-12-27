@@ -17,7 +17,7 @@ from ..logging_setup import setup as setup_logging
 from ..models import (Teacher, SessionSlot, ClassGroup, Subject, TeacherAttendance, Student, SessionSurvey,
                       LeaveRequest, Campus, TimetableEntry)
 from ..seed import seed
-from ..services import report_auto
+from ..services import report_auto, report_daily, profiles, schedule_view as sv
 from ..services import (attendance as att, sessions as ss, studentatt as sa, leave, reminders, settings as cfgs, backup)
 from .i18n import tr, all_langs
 from .student import srouter
@@ -42,6 +42,10 @@ class LeaveS(StatesGroup):
     reason = State()
 
 
+class ProfS(StatesGroup):
+    photo = State()
+
+
 # ------------------------------------------------------------------ helpers
 def get_teacher(db, tg_id: int) -> Teacher | None:
     return db.scalar(select(Teacher).where(Teacher.telegram_id == tg_id))
@@ -62,12 +66,19 @@ def ikb(rows):
 def menu_kb(lang: str) -> ReplyKeyboardMarkup:
     b = lambda k: KeyboardButton(text=tr(lang, k))
     return ReplyKeyboardMarkup(keyboard=[[b("b_classes")], [b("b_start"), b("b_end")], [b("b_sa"), b("b_leave")],
-                                         [b("b_today"), b("b_history")], [b("b_settings")]], resize_keyboard=True)
+                                         [b("b_schedule"), b("b_profile")], [b("b_today"), b("b_history")],
+                                         [b("b_settings")]], resize_keyboard=True)
 
 
 def loc_kb(lang: str) -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=tr(lang, "send_loc"), request_location=True)],
                                          [KeyboardButton(text=tr(lang, "b_cancel"))]], resize_keyboard=True)
+
+
+def rec_label(db, r: TeacherAttendance) -> str:
+    """Label of a recorded session; double periods show 'Morning 1+2 · 07:00-10:00'."""
+    cls, sub = db.get(ClassGroup, r.class_id), db.get(Subject, r.subject_id)
+    return f"{r.slots_label} · {cls.name if cls else '?'} · {sub.name if sub else '?'}"
 
 
 def label_of(db, slot, cls, sub) -> str:
@@ -194,22 +205,37 @@ async def noop(c: CallbackQuery):
 def today_view(db, t: Teacher):
     now = ss.now_local()
     lang = t.lang
-    if ss.is_holiday(db, now.date()):
-        return tr(lang, "holiday"), ikb([[btn(tr(lang, "b_close"), "x")]])
+    reason = ss.no_class_reason(db, now.date(), t.faculty_id)
+    if reason:
+        return tr(lang, "holiday_r", r=reason), ikb([[btn(tr(lang, "b_close"), "x")]])
     if t.id in leave.on_leave_ids(db, now.date()):
         return tr(lang, "on_leave"), ikb([[btn(tr(lang, "b_close"), "x")]])
     entries = ss.todays_entries(db, t.id, now.date())
     if not entries:
         return tr(lang, "no_classes"), ikb([[btn(tr(lang, "b_close"), "x")]])
-    recs = {r.slot_id: r for r in db.scalars(select(TeacherAttendance).where(
-        TeacherAttendance.teacher_id == t.id, TeacherAttendance.day == now.date()))}
-    rows = []
+    recs = ss.records_by_slot(db, t.id, now.date())  # double periods cover 2 slots
+    rules = cfgs.get_rules(db)
+    rows, prev, shown = [], None, set()
     for e, slot in entries:
         cls, sub = db.get(ClassGroup, e.class_id), db.get(Subject, e.subject_id)
         r = recs.get(slot.id)
-        icon = "⚪" if not r else ("🟢" if r.status == "open" else "✅")
-        data = f"tact:{r.id}" if r else f"ses:{slot.id}:{cls.id}:{sub.id}"
-        rows.append([btn(f"{icon} {label_of(db, slot, cls, sub)}", data)])
+        if r is not None and r.id in shown:
+            continue
+        # not started yet: merge a double period into one button (one scan)
+        if (r is None and prev and rules.double_period and prev["e"].class_id == e.class_id and prev["e"].subject_id == e.subject_id
+                and prev["last"].shift == slot.shift and prev["last"].number + 1 == slot.number and prev["r"] is None):
+            prev["last"] = slot
+            first = prev["slot"]
+            rows[-1] = [btn(f"⚪ {first.shift.title()} {first.number}+{slot.number} · {first.start:%H:%M}-{slot.end:%H:%M} · "
+                            f"{cls.name if cls else '?'} · {sub.name if sub else '?'}", f"ses:{first.id}:{cls.id}:{sub.id}")]
+            continue
+        if r is not None:
+            shown.add(r.id)
+            icon = "🟢" if r.status == "open" else "✅"
+            rows.append([btn(f"{icon} {r.slots_label} · {cls.name if cls else '?'} · {sub.name if sub else '?'}", f"tact:{r.id}")])
+        else:
+            rows.append([btn(f"⚪ {label_of(db, slot, cls, sub)}", f"ses:{slot.id}:{cls.id}:{sub.id}")])
+        prev = {"e": e, "slot": slot, "last": slot, "r": r}
     rows.append([btn(tr(lang, "b_refresh"), "today"), btn(tr(lang, "b_close"), "x")])
     return tr(lang, "today_title", d=f"{now:%a %d %b}"), ikb(rows)
 
@@ -311,8 +337,14 @@ async def got_loc_in(m: Message, state: FSMContext):
                          lat=lat, lng=lng, accuracy=acc, sent_at=sent, forwarded=fwd)
         lang = t.lang
         ta_id = r.record.id if r.record else None
+        alerts = _boss_alerts(db, t, r, d)
     await state.clear()
     await m.answer(_fmt(lang, r), reply_markup=menu_kb(lang))
+    for tg_id, text in alerts:
+        try:
+            await m.bot.send_message(tg_id, text)
+        except (TelegramForbiddenError, TelegramBadRequest) as e:
+            log.info("late alert not delivered to %s: %s", tg_id, e)
     if r.ok:
         await m.answer(tr(lang, "teach_actions", label="✅"), reply_markup=ikb([
             [btn(tr(lang, "b_do_sa"), f"sa:o:{ta_id}:0")], [btn(tr(lang, "b_classes"), "today")]]))
@@ -366,11 +398,37 @@ async def got_loc_out(m: Message, state: FSMContext):
         await m.answer(tr(lang, "sa_pick"), reply_markup=ikb([[btn(tr(lang, "b_do_sa"), f"sa:o:{ta_id}:0")]]))
 
 
+def _boss_alerts(db, t: Teacher, r: att.Result, d: dict) -> list[tuple[int, str]]:
+    """Messages for the faculty head + admins when a teacher checks in late or is blocked as too late."""
+    if not cfgs.get_rules(db).notify_late or r.code not in ("checked_in", "too_late"):
+        return []
+    slot, cls, sub = db.get(SessionSlot, d["slot_id"]), db.get(ClassGroup, d["class_id"]), db.get(Subject, d["subject_id"])
+    label = label_of(db, slot, cls, sub)
+    if r.code == "checked_in":
+        if not r.record.is_late and not r.extra.get("skipped"):
+            return []
+        m = r.record.late_minutes if r.record.is_late else \
+            int((r.record.start_time - ss.slot_bounds(r.extra["skipped"][0], r.record.day)[0]).total_seconds() // 60)
+        text = tr("en", "boss_late", name=t.name, m=m, label=label)
+    else:
+        text = tr("en", "boss_too_late", name=t.name, m=r.extra["late_min"], max=r.extra["max"], label=label)
+    return [(h.telegram_id, text) for h in reminders.supervisors(db, t)]
+
+
 def _fmt(lang: str, r: att.Result) -> str:
     if r.code == "checked_in":
         rec = r.record
-        return tr(lang, "checked_in", t=f"{rec.start_time:%H:%M}", d=r.distance_m,
-                  late=tr(lang, "late", m=rec.late_minutes) if rec.is_late else "")
+        msg = tr(lang, "checked_in", t=f"{rec.start_time:%H:%M}", d=r.distance_m,
+                 late=tr(lang, "late", m=rec.late_minutes) if rec.is_late else tr(lang, "on_time"))
+        if rec.end_slot_id:
+            msg += tr(lang, "double", label=rec.slots_label, end=f"{r.extra['slots'][-1].end:%H:%M}")
+        if r.extra.get("skipped"):
+            first = r.extra["skipped"][0]
+            late = int((rec.start_time - datetime.combine(rec.day, first.start)).total_seconds() // 60)
+            msg += tr(lang, "skipped", late=late, first=first.label, max=r.extra["max"])
+        return msg
+    if r.code == "too_late":
+        return tr(lang, "too_late", m=r.extra["late_min"], max=r.extra["max"])
     if r.code == "checked_out":
         return tr(lang, "checked_out", m=r.record.duration_min, early=tr(lang, "early") if r.record.early_end else "")
     if r.code == "outside":
@@ -390,7 +448,7 @@ async def teach_actions(c: CallbackQuery):
         if ta.status == "open":
             rows.append([btn(tr(t.lang, "b_do_end"), f"end:{ta_id}")])
         rows.append([btn(tr(t.lang, "b_classes"), "today"), btn(tr(t.lang, "b_close"), "x")])
-        label = label_of(db, db.get(SessionSlot, ta.slot_id), db.get(ClassGroup, ta.class_id), db.get(Subject, ta.subject_id))
+        label = rec_label(db, ta)
         await safe_edit(c.message, tr(t.lang, "teach_actions", label=label), ikb(rows))
     await c.answer()
 
@@ -407,7 +465,7 @@ async def sa_menu(m: Message):
                           .order_by(TeacherAttendance.start_time)).all()
         if not recs:
             return await m.answer(tr(t.lang, "sa_need_start"))
-        rows = [[btn(label_of(db, db.get(SessionSlot, r.slot_id), db.get(ClassGroup, r.class_id), db.get(Subject, r.subject_id)),
+        rows = [[btn(rec_label(db, r),
                      f"sa:o:{r.id}:0")] for r in recs]
         rows.append([btn(tr(t.lang, "b_close"), "x")])
         await m.answer(tr(t.lang, "sa_pick"), reply_markup=ikb(rows))
@@ -423,7 +481,7 @@ def sa_view(db, t: Teacher, ta: TeacherAttendance, page: int):
     page = max(0, min(page, pages - 1))
     s = sa.summary(db, ta.id)
     cls, slot, sub = db.get(ClassGroup, ta.class_id), db.get(SessionSlot, ta.slot_id), db.get(Subject, ta.subject_id)
-    text = tr(lang, "sa_head", cls=cls.name, label=label_of(db, slot, cls, sub), p=s["present"], a=s["absent"],
+    text = tr(lang, "sa_head", cls=cls.name, label=rec_label(db, ta), p=s["present"], a=s["absent"],
               l=s["late"], m=s["permission"], n=s["total"])
     if sa.is_locked(db, ta):
         text += "\n" + tr(lang, "sa_locked")
@@ -619,9 +677,8 @@ async def my_today(m: Message):
             return await m.answer(tr(t.lang, "today_none"))
         lines = []
         for r in recs:
-            s = db.get(SessionSlot, r.slot_id)
             end = f"{r.end_time:%H:%M}" if r.end_time else "…"
-            lines.append(f"{s.label}: {r.start_time:%H:%M}→{end} {'⚠️ ' if r.is_late else ''}[{r.status}]")
+            lines.append(f"{r.slots_label}: {r.start_time:%H:%M}→{end} {'⚠️ ' if r.is_late else '🟢 '}[{r.status}]")
         await m.answer("\n".join(lines))
 
 
@@ -635,6 +692,81 @@ async def my_history(m: Message):
                           .order_by(TeacherAttendance.id.desc()).limit(15)).all()
         await m.answer(tr(t.lang, "history") + "\n" + "\n".join(
             f"{r.day} {r.start_time:%H:%M} {r.duration_min or '-'}min [{r.status}]" for r in recs) if recs else tr(t.lang, "today_none"))
+
+
+# ------------------------------------------------------------------ my schedule / my profile
+@router.message(F.text.in_(all_langs("b_schedule")))
+async def my_schedule(m: Message):
+    with SessionLocal() as db:
+        t = await need_ok(m, db)
+        if not t:
+            return
+        text = sv.week_text(db, sv.teacher_week(db, t.id), t.lang, f"{t.name} · {t.faculty.name_en}", ss.now_local().date(),
+                            t.faculty_id, show_teacher=False)
+    await m.answer(text, parse_mode="HTML")
+
+
+def _teacher_profile(t: Teacher) -> str:
+    import html
+    e = lambda v: html.escape(str(v)) if v else "—"
+    return tr(t.lang, "prof_t", name=e(t.name), code=e(t.teacher_code), fac=e(t.faculty.name_en), role=e(t.role),
+              phone=e(t.phone), email=e(t.email), pos=e(t.position), deg=e(t.degree), spec=e(t.specialty))
+
+
+@router.message(F.text.in_(all_langs("b_profile")))
+async def my_profile(m: Message):
+    from aiogram.types import FSInputFile
+    with SessionLocal() as db:
+        t = await need_ok(m, db)
+        if not t:
+            return
+        text, lang, f = _teacher_profile(t), t.lang, profiles.photo_file(t.photo)
+    kb = ikb([[btn(tr(lang, "b_photo"), "prof:photo")], [btn(tr(lang, "b_close"), "x")]])
+    if f:
+        await m.answer_photo(FSInputFile(f), caption=text, parse_mode="HTML", reply_markup=kb)
+    else:
+        await m.answer(text, parse_mode="HTML", reply_markup=kb)
+
+
+@router.callback_query(F.data == "prof:photo")
+async def prof_photo_ask(c: CallbackQuery, state: FSMContext):
+    with SessionLocal() as db:
+        t = get_teacher(db, c.from_user.id)
+        lang = t.lang if t else "km"
+    if t:
+        await state.set_state(ProfS.photo)
+        await c.message.answer(tr(lang, "ask_photo"))
+    await c.answer()
+
+
+async def download_photo(m: Message) -> bytes | None:
+    """Largest size of a Telegram photo, as bytes (None if too big or not a photo)."""
+    if not m.photo:
+        return None
+    ph = m.photo[-1]
+    if ph.file_size and ph.file_size > profiles.MAX_PHOTO:
+        return None
+    buf = await m.bot.download(ph.file_id)
+    return buf.read() if buf else None
+
+
+@router.message(ProfS.photo)
+async def prof_photo_save(m: Message, state: FSMContext):
+    data = await download_photo(m)
+    with SessionLocal() as db:
+        t = get_teacher(db, m.from_user.id)
+        if not t:
+            return await state.clear()
+        lang = t.lang
+        if not data:
+            return await m.answer(tr(lang, "photo_bad"))
+        try:
+            t.photo = profiles.save_photo("teacher", t.id, data, t.photo)
+        except ValueError:
+            return await m.answer(tr(lang, "photo_bad"))
+        db.commit()
+    await state.clear()
+    await m.answer(tr(lang, "photo_ok"), reply_markup=menu_kb(lang))
 
 
 # ------------------------------------------------------------------ settings (teacher + admin editing from Telegram)
@@ -776,11 +908,18 @@ async def tick(bot: Bot):
         r = await asyncio.to_thread(auto)
         if r:
             log.info("automatic report: %s", r)
+
+        def daily():
+            with SessionLocal() as db:
+                return report_daily.run(db, datetime.now(config.tz).replace(tzinfo=None))
+        r = await asyncio.to_thread(daily)
+        if r:
+            log.info("daily report: %s", r)
     except Exception:
         log.exception("automatic report failed")
     for m in msgs:
         kb = None
-        if m["kind"] in ("before", "missing"):
+        if m["kind"] in ("before", "missing", "missed"):
             kb = ikb([[btn(tr("en", "reminder_open"), "today")]])
         elif m["kind"] == "end":
             kb = ikb([[btn(tr("en", "b_do_sa"), f"sa:o:{m['ta_id']}:0"), btn(tr("en", "b_do_end"), f"end:{m['ta_id']}")]])

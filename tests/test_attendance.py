@@ -84,6 +84,8 @@ def test_early_end_and_auto_close(db):
     assert att.check_out(db, t, lat=LAT, lng=LNG, now=e, sent_at=e).record.early_end
     t2 = db.scalars(select(Teacher)).all()[1]
     t2.status = "approved"
+    from app.services import settings as cfgs
+    cfgs.set_value(db, "double_period", 0)  # single session (double periods are tested in test_v34.py)
     att.check_in(db, t2, **kw(slot, c, s))
     assert att.auto_close_open(db, now=datetime(2026, 12, 10, 9, 0)) == 1
     assert db.scalar(select(att.TeacherAttendance).where(att.TeacherAttendance.teacher_id == t2.id)).missing_checkout

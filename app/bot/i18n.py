@@ -126,6 +126,60 @@ T["km"].update({
 })
 
 
+
+# ---- v3.4: schedule, profile, registration, on-time / too-late ----
+T["en"].update({
+  "b_schedule": "🗓 My schedule", "b_profile": "👤 My profile",
+  "on_time": " 🟢 On time.", "double": "\n⏸ Double period: one check-in covers {label} (until {end}).",
+  "skipped": "\n⚠️ {late} min late for {first}: that part counts as missed (limit {max} min).",
+  "too_late": "⛔ You are {m} min late - more than {max} min after the session start. Check-in is closed and this "
+              "session counts as missed. Your head/admin has been informed. If you did teach, ask the admin to correct it.",
+  "holiday_r": "🚫 No classes today: {r}",
+  "boss_late": "🕒 {name} checked in {m} min late: {label}",
+  "boss_too_late": "⛔ {name} tried to check in {m} min late (limit {max}) - blocked: {label}",
+  "prof_t": "👤 <b>{name}</b> ({code})\nFaculty: {fac}\nRole: {role}\nPhone: {phone}\nEmail: {email}\nPosition: {pos}\nDegree: {deg}\nSpecialty: {spec}",
+  "b_photo": "📷 Change my photo", "ask_photo": "Send ONE photo of your face (as a photo, not a file). Or Cancel.",
+  "photo_ok": "✅ Photo saved.", "photo_bad": "❌ Please send a photo (JPG/PNG under 3 MB).",
+  "sb_schedule": "🗓 My schedule", "sb_profile": "👤 My profile", "sb_register": "📝 Complete registration",
+  "reg_intro": "📝 Registration - {n} steps. You can Cancel at any time and continue later.",
+  "reg_gender": "1) Gender:", "g_male": "👨 Male", "g_female": "👩 Female", "g_other": "Other",
+  "reg_dob": "2) Date of birth (day/month/year), e.g. 31/05/2005:", "reg_dob_bad": "❌ Write the date like 31/05/2005.",
+  "reg_phone": "3) Your phone number - tap the button, or type it:", "reg_share": "📱 Share my phone",
+  "reg_parent": "4) Parent / guardian name:", "reg_pphone": "5) Parent / guardian phone:",
+  "reg_address": "6) Address (village, commune, district, province):",
+  "reg_photo": "7) Send a clear photo of your face (as a photo):", "b_skip_step": "⏭ Skip",
+  "reg_done": "✅ Registration complete. Thank you!", "reg_phone_bad": "❌ That does not look like a phone number.",
+  "sprof": "👤 <b>{name}</b> ({code})\nClass: {cls}\nGender: {g}\nDate of birth: {dob}\nPhone: {phone}\n"
+           "Parent/guardian: {pn} {pp}\nAddress: {addr}\nPhoto: {photo}\n{todo}",
+  "sprof_todo": "⚠️ Missing: {x}. Tap 📝 Complete registration.", "yes": "✅", "no": "—",
+})
+T["km"].update({
+  "b_schedule": "🗓 កាលវិភាគខ្ញុំ", "b_profile": "👤 ព័ត៌មានខ្ញុំ",
+  "on_time": " 🟢 ទាន់ម៉ោង។", "double": "\n⏸ ម៉ោងភ្ជាប់គ្នា៖ ចុះវត្តមានតែម្តងសម្រាប់ {label} (ដល់ម៉ោង {end})។",
+  "skipped": "\n⚠️ យឺត {late} នាទីសម្រាប់ {first}៖ ផ្នែកនោះរាប់ជាអវត្តមាន (កំណត់ {max} នាទី)។",
+  "too_late": "⛔ អ្នកយឺត {m} នាទី - លើស {max} នាទីក្រោយម៉ោងចាប់ផ្តើម។ ការចុះវត្តមានត្រូវបានបិទ ហើយម៉ោងនេះរាប់ជាអវត្តមាន។ "
+              "ប្រធាន/អ្នកគ្រប់គ្រងបានទទួលដំណឹង។ បើអ្នកបានបង្រៀន សូមស្នើអ្នកគ្រប់គ្រងកែតម្រូវ។",
+  "holiday_r": "🚫 ថ្ងៃនេះគ្មានថ្នាក់៖ {r}",
+  "prof_t": "👤 <b>{name}</b> ({code})\nដេប៉ាតឺម៉ង់៖ {fac}\nតួនាទី៖ {role}\nទូរស័ព្ទ៖ {phone}\nអ៊ីមែល៖ {email}\nមុខតំណែង៖ {pos}\nសញ្ញាបត្រ៖ {deg}\nជំនាញ៖ {spec}",
+  "b_photo": "📷 ប្តូររូបថតខ្ញុំ", "ask_photo": "សូមផ្ញើរូបថតមុខមួយ (ជារូបថត មិនមែនឯកសារ)។ ឬបោះបង់។",
+  "photo_ok": "✅ បានរក្សាទុករូបថត។", "photo_bad": "❌ សូមផ្ញើរូបថត (JPG/PNG តិចជាង 3 MB)។",
+  "sb_schedule": "🗓 កាលវិភាគខ្ញុំ", "sb_profile": "👤 ព័ត៌មានខ្ញុំ", "sb_register": "📝 បំពេញការចុះឈ្មោះ",
+  "reg_intro": "📝 ការចុះឈ្មោះ - {n} ជំហាន។ អ្នកអាចបោះបង់ ហើយបន្តពេលក្រោយបាន។",
+  "reg_gender": "1) ភេទ៖", "g_male": "👨 ប្រុស", "g_female": "👩 ស្រី", "g_other": "ផ្សេងៗ",
+  "reg_dob": "2) ថ្ងៃខែឆ្នាំកំណើត (ថ្ងៃ/ខែ/ឆ្នាំ) ឧ. 31/05/2005៖", "reg_dob_bad": "❌ សូមសរសេរដូចជា 31/05/2005។",
+  "reg_phone": "3) លេខទូរស័ព្ទរបស់អ្នក - ចុចប៊ូតុង ឬវាយបញ្ចូល៖", "reg_share": "📱 ចែករំលែកលេខទូរស័ព្ទ",
+  "reg_parent": "4) ឈ្មោះឪពុកម្តាយ / អាណាព្យាបាល៖", "reg_pphone": "5) លេខទូរស័ព្ទឪពុកម្តាយ / អាណាព្យាបាល៖",
+  "reg_address": "6) អាសយដ្ឋាន (ភូមិ ឃុំ ស្រុក ខេត្ត)៖",
+  "reg_photo": "7) សូមផ្ញើរូបថតមុខច្បាស់ៗ (ជារូបថត)៖", "b_skip_step": "⏭ រំលង",
+  "reg_done": "✅ ការចុះឈ្មោះបានបញ្ចប់។ សូមអរគុណ!", "reg_phone_bad": "❌ នេះមិនមែនជាលេខទូរស័ព្ទទេ។",
+  "sprof": "👤 <b>{name}</b> ({code})\nថ្នាក់៖ {cls}\nភេទ៖ {g}\nថ្ងៃកំណើត៖ {dob}\nទូរស័ព្ទ៖ {phone}\n"
+           "ឪពុកម្តាយ/អាណាព្យាបាល៖ {pn} {pp}\nអាសយដ្ឋាន៖ {addr}\nរូបថត៖ {photo}\n{todo}",
+  "sprof_todo": "⚠️ ខ្វះ៖ {x}។ ចុច 📝 បំពេញការចុះឈ្មោះ។", "yes": "✅", "no": "—",
+  "boss_late": "🕒 {name} ចុះវត្តមានយឺត {m} នាទី៖ {label}",
+  "boss_too_late": "⛔ {name} ព្យាយាមចុះវត្តមានយឺត {m} នាទី (កំណត់ {max}) - ត្រូវបានបិទ៖ {label}",
+})
+
+
 def tr(lang: str, key: str, **kw) -> str:
     s = T.get(lang, T["en"]).get(key) or T["en"].get(key, key)
     try:

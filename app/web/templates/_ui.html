@@ -37,3 +37,19 @@
 <div class="card stat hov {{ 'alarm' if alarm and value>0 }}" style="--c:var(--{{ color }})"><div class="ico">{{ icon(ico) }}</div>
 <div><div class="n" id="{{ key }}" data-key="{{ key }}" data-count="{{ value }}">{{ value }}</div><div class="l">{{ label }}</div></div></div>
 {%- endmacro %}
+
+{% macro week_table(week, show_teacher=False) -%}
+{% set ns = namespace(any=False) %}{% for rows in week %}{% if rows %}{% set ns.any = True %}{% endif %}{% endfor %}
+{% if ns.any %}<div class="scroll"><table class="tbl"><thead><tr><th>Day</th><th>Session</th><th>Time</th><th>Subject</th><th>{{ 'Teacher' if show_teacher else 'Class' }}</th><th>Room</th></tr></thead><tbody>
+{% for rows in week %}{% set wd = loop.index0 %}{% for r in rows %}<tr><td>{% if loop.first %}<b>{{ DAYS[wd] }}</b>{% endif %}</td>
+<td>{{ r.label }}{% if r.n > 1 %} <span class="badge b-ok" title="Double period: the teacher checks in once">double</span>{% endif %}</td><td>{{ r.time }}</td>
+<td>{{ r.subject.name if r.subject }}</td>
+<td>{% if show_teacher %}{% if r.teacher %}<a href="/teachers/{{ r.teacher.id }}">{{ r.teacher.name }}</a>{% endif %}{% else %}{% if r.class %}<a href="/timetable?class_id={{ r.class.id }}">{{ class_label(r.class) }}</a>{% endif %}{% endif %}</td>
+<td>{{ r.room }}</td></tr>{% endfor %}{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">No timetable entries yet - add them on the <a href="/timetable">Timetable</a> page or import the Excel schedule.</p>{% endif %}
+{%- endmacro %}
+
+{% macro avatar(photo, name, size=96) -%}
+{% if photo %}<img src="/photos/{{ photo }}" alt="" style="width:{{ size }}px;height:{{ size }}px;object-fit:cover;border-radius:14px;border:1px solid var(--border)">
+{%- else %}<div style="width:{{ size }}px;height:{{ size }}px;border-radius:14px;background:var(--head);display:grid;place-items:center;font-size:{{ size//2.5 }}px;color:var(--muted);border:1px solid var(--border)">{{ (name or '?')[:1] }}</div>{% endif %}
+{%- endmacro %}
