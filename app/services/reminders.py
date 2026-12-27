@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from ..models import Teacher, TimetableEntry, SessionSlot, ReminderLog, ClassGroup, Subject, SessionSurvey
-from . import sessions as ss, settings as cfgs, leave
+from . import sessions as ss, settings as cfgs, leave, testmode
 
 LAST_CALL_MIN = 5
 
@@ -47,6 +47,7 @@ def due_messages(db: Session, now: datetime | None = None) -> list[dict]:
     on_leave = leave.on_leave_ids(db, today)
     slots = {s.id: s for s in db.scalars(select(SessionSlot))}
     recs_cache: dict[int, dict] = {}
+    testing = testmode.active(db, now)  # while the admin is testing: no late / missed warnings or alerts
 
     def boss(t, kind, slot_id, text):
         if rules.notify_head:
@@ -81,6 +82,8 @@ def due_messages(db: Session, now: datetime | None = None) -> list[dict]:
                                     text=f"🔔 {label}\nYour class starts NOW - check in to be on time "
                                          f"(late after {st + timedelta(minutes=rules.late_after_min):%H:%M}).\n"
                                          f"ថ្នាក់ចាប់ផ្តើមឥឡូវនេះ - សូមចុះវត្តមាន។"))
+            if testing:
+                continue
             # 3) late, not checked in
             if st + timedelta(minutes=rules.late_after_min) <= now < (close_at or en) and now < en:
                 if _once(db, t.id, today, slot.id, "missing"):

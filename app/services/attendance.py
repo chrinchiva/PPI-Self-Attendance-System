@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..config import config
 from ..models import Campus, SessionSlot, Teacher, TeacherAttendance, AuditLog
-from . import geo, sessions as ss, settings as cfgs
+from . import geo, sessions as ss, settings as cfgs, testmode
 
 
 @dataclass
@@ -47,12 +47,22 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     reject, flags = _validate_location(lat, lng, accuracy, sent_at, forwarded, now, rules)
     if reject:
         return Result(False, reject)
-    if ss.is_holiday(db, now.date(), teacher.faculty_id):
+    test = testmode.active(db, now)  # admin is testing: any time, any day, repeatable
+    if test:
+        flags.append(testmode.FLAG)
+    if not test and ss.is_holiday(db, now.date(), teacher.faculty_id):
         return Result(False, "holiday")
     slot = db.get(SessionSlot, slot_id)
     if slot is None:
         return Result(False, "bad_slot")
     taken = ss.records_by_slot(db, teacher.id, now.date())
+    if test:  # a finished TEST record may be repeated: drop it
+        old = [r for r in {id(r): r for r in taken.values()}.values() if testmode.is_test(r) and r.status != "open"]
+        if old:
+            from .purge import _drop_sessions
+            _drop_sessions(db, [r.id for r in old])
+            db.commit()
+            taken = ss.records_by_slot(db, teacher.id, now.date())
     if slot.id in taken:  # this session (or the double period containing it) is already recorded
         return Result(False, "already_open" if taken[slot.id].status == "open" else "duplicate", record=taken[slot.id])
 
@@ -61,7 +71,7 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     # too late: a session cannot be started more than max_late_min after its start; in a double period the
     # teacher can still start the next part
     skipped = []
-    while rules.max_late_min and blk and now > ss.slot_bounds(blk[0], now.date())[0] + timedelta(minutes=rules.max_late_min):
+    while not test and rules.max_late_min and blk and now > ss.slot_bounds(blk[0], now.date())[0] + timedelta(minutes=rules.max_late_min):
         skipped.append(blk.pop(0))
     if not blk:
         late = int((now - ss.slot_bounds(skipped[0], now.date())[0]).total_seconds() // 60)
@@ -69,7 +79,9 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
 
     campuses = list(db.scalars(select(Campus)))
     g = geo.check_geofence(lat, lng, campuses)
-    if not g.inside:  # REJECT: no record created
+    if not g.inside and testmode.anywhere(db, now):
+        flags.append("outside_test")
+    elif not g.inside:  # REJECT: no record created
         return Result(False, "outside", distance_m=g.distance_m, radius_m=g.radius_m)
 
     open_rec = db.scalar(select(TeacherAttendance).where(
@@ -116,7 +128,7 @@ def check_out(db: Session, teacher: Teacher, *, lat: float, lng: float, accuracy
     if rec is None:
         return Result(False, "no_open")
     g = geo.check_geofence(lat, lng, list(db.scalars(select(Campus))))
-    if not g.inside:
+    if not g.inside and not (testmode.is_test(rec) and testmode.anywhere(db, now)):
         return Result(False, "outside", distance_m=g.distance_m, radius_m=g.radius_m)
     _, en = ss.record_bounds(db, rec)
     rec.end_time, rec.status = now, "closed"

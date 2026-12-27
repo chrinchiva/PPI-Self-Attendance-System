@@ -5,7 +5,7 @@
 <button class="btn">Show</button><span class="sp"></span><a class="btn s" href="/attendance/export.xlsx?day={{ day }}&faculty={{ f }}&teacher={{ tid }}">{{ icon('download') }} Excel</a></form></div>
 <div class="card" style="margin-bottom:1rem"><div class="row"><label class="f">Search<span class="search"><input class="inp" data-search="at" placeholder="Teacher, class, status…"></span></label><span class="chip" data-found="at"></span></div></div>
 <div class="card scroll" style="margin-bottom:1rem"><table class="tbl" id="at"><thead><tr><th>Teacher</th><th>Session</th><th>Class / Subject</th><th>Start</th><th>End</th><th>Min</th><th>Status</th><th>Flags</th><th></th></tr></thead><tbody>
-{% for x in rows %}<tr><td><b>{{ x.t.name }}</b></td><td>{{ x.r.slots_label }}</td><td>{{ class_label(x.c) if x.c }}<br><small style="color:var(--muted)">{{ x.s.name if x.s }}</small></td>
+{% for x in rows %}<tr><td><b>{{ x.t.name }}</b></td><td>{{ x.r.slots_label }}{% if 'test' in (x.r.flags or '').split(',') %} <span class="badge" style="--c:#7c3aed">🧪 test</span>{% endif %}</td><td>{{ class_label(x.c) if x.c }}<br><small style="color:var(--muted)">{{ x.s.name if x.s }}</small></td>
 <td>{{ x.r.start_time.strftime('%H:%M') }} {% if x.r.is_late %}{{ badge('late','+'~x.r.late_minutes~'m') }}{% endif %}</td>
 <td>{{ x.r.end_time.strftime('%H:%M') if x.r.end_time else '-' }} {% if x.r.early_end %}{{ badge('late','early') }}{% endif %}</td><td>{{ x.r.duration_min or '' }}</td>
 <td>{{ badge(x.r.status) }}{% if x.r.method=='manual' %} {{ badge('manual') }}{% endif %}</td>

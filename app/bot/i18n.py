@@ -136,6 +136,7 @@ T["en"].update({
               "session counts as missed. Your head/admin has been informed. If you did teach, ask the admin to correct it.",
   "holiday_r": "🚫 No classes today: {r}",
   "boss_late": "🕒 {name} checked in {m} min late: {label}",
+  "test_rec": "🧪 TEST MODE - this is a test record: it is not counted in reports and the admin can delete it.",
   "boss_too_late": "⛔ {name} tried to check in {m} min late (limit {max}) - blocked: {label}",
   "prof_t": "👤 <b>{name}</b> ({code})\nFaculty: {fac}\nRole: {role}\nPhone: {phone}\nEmail: {email}\nPosition: {pos}\nDegree: {deg}\nSpecialty: {spec}",
   "b_photo": "📷 Change my photo", "ask_photo": "Send ONE photo of your face (as a photo, not a file). Or Cancel.",
@@ -176,6 +177,7 @@ T["km"].update({
            "ឪពុកម្តាយ/អាណាព្យាបាល៖ {pn} {pp}\nអាសយដ្ឋាន៖ {addr}\nរូបថត៖ {photo}\n{todo}",
   "sprof_todo": "⚠️ ខ្វះ៖ {x}។ ចុច 📝 បំពេញការចុះឈ្មោះ។", "yes": "✅", "no": "—",
   "boss_late": "🕒 {name} ចុះវត្តមានយឺត {m} នាទី៖ {label}",
+  "test_rec": "🧪 TEST MODE - នេះជាកំណត់ត្រាសាកល្បង៖ មិនរាប់ក្នុងរបាយការណ៍ទេ ហើយអ្នកគ្រប់គ្រងអាចលុបបាន។",
   "boss_too_late": "⛔ {name} ព្យាយាមចុះវត្តមានយឺត {m} នាទី (កំណត់ {max}) - ត្រូវបានបិទ៖ {label}",
 })
 

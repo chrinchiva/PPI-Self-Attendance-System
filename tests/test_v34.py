@@ -274,3 +274,77 @@ def test_backup_includes_photos(tmp_path, monkeypatch):
     (tmp_path / "photos" / "student_1_abc.png").write_bytes(PNG)
     names = zipfile.ZipFile(backup.backup_now()).namelist()
     assert "ppi_attendance.db" in names and "photos/student_1_abc.png" in names
+
+
+# ------------------------------------------------------------------ test mode
+def test_test_mode_allows_any_time_and_is_not_counted(db):
+    from app.services import testmode
+    from app.models import Holiday
+    t, (m1,), c, s = double(db, 1)
+    db.add(Holiday(day=MON, name="Holiday")); db.commit()
+    assert go_in(db, t, m1, c, s, at(15, 0)).code == "holiday"
+    testmode.enable(db, 2, False, now=at(14, 0))
+    assert testmode.active(db, at(15, 0)) and not testmode.active(db, at(16, 1))
+    r = go_in(db, t, m1, c, s, at(15, 0))                          # holiday, 8 h after start: allowed
+    assert r.ok and testmode.is_test(r.record)
+    att.check_out(db, t, lat=LAT, lng=LNG, now=at(15, 10), sent_at=at(15, 10))
+    r2 = go_in(db, t, m1, c, s, at(15, 20))                        # same session again: old test record replaced
+    assert r2.ok and len(db.scalars(select(TeacherAttendance)).all()) == 1
+    assert rp.teacher_rows(db, MON, MON, rp.ReportCfg(), teacher_id=t.id) == []    # never in reports
+    assert all(x["r"].id != r2.record.id for x in rd.summary(db, MON, at(18, 0))["rows"])
+    far = att.check_out(db, t, lat=LAT + 0.1, lng=LNG, now=at(15, 30), sent_at=at(15, 30))
+    assert far.code == "outside"                                   # campus still enforced unless "anywhere"
+    testmode.enable(db, 2, True, now=at(15, 0))
+    assert att.check_out(db, t, lat=LAT + 0.1, lng=LNG, now=at(15, 30), sent_at=at(15, 30)).ok
+    assert testmode.purge(db) == 1 and db.scalar(select(TeacherAttendance)) is None
+    testmode.disable(db)
+    assert not testmode.active(db)
+
+
+def test_test_mode_pauses_late_reminders(db):
+    from app.services import testmode
+    t, (m1,), c, s = double(db, 1)
+    testmode.enable(db, 2, False, now=at(7, 0))
+    kinds = {m["kind"] for m in reminders.due_messages(db, at(7, 12)) if m["teacher_id"] == t.id}
+    assert "missing" not in kinds and "head_missing" not in kinds
+
+
+# ------------------------------------------------------------------ first-use guide
+def test_setup_guide_steps_and_demo_removal(db):
+    from app.models import User
+    from app.services import setup_guide as guide
+    from app.web.security import hash_password
+    u = User(username="adm", password_hash=hash_password("ChangeMe123")); db.add(u); db.commit()
+    st = {s["key"]: s for s in guide.steps(db, u, False)}
+    assert not st["password"]["done"] and not st["demo"]["done"] and st["demo"]["extra"]["demo"]["teachers"] > 0
+    assert not st["structure"]["done"]                             # only demo classes/subjects so far
+    guide.confirm(db, "sessions")
+    assert {s["key"]: s for s in guide.steps(db, u, False)}["sessions"]["done"]
+    n = guide.delete_demo(db)
+    assert n["teachers"] > 0 and not guide.demo_teachers(db)
+    assert {s["key"]: s for s in guide.steps(db, u, False)}["demo"]["done"]
+    assert not guide.is_done(db)
+    guide.finish(db); assert guide.is_done(db)
+    guide.restart(db); assert not guide.is_done(db)
+
+
+def test_web_guide_first_launch_and_test_mode(client):
+    from app.services import setup_guide as guide
+    with client.S() as db:
+        guide.restart(db)
+    r = client.get("/")
+    assert r.status_code == 303 and r.headers["location"] == "/setup"
+    assert client.get("/").status_code == 200                      # only once per login
+    for k in ("welcome", "password", "bot", "demo", "test", "timetable", "reports"):
+        page = client.get(f"/setup?step={k}")
+        assert page.status_code == 200, k
+    assert "📘 Setup guide" in client.get("/teachers").text        # chip in the top bar
+    assert client.post("/setup/confirm", data={"key": "welcome", "go_to": "password"}).headers["location"] == "/setup?step=password"
+    assert client.post("/settings/test", data={"action": "on", "hours": 2, "anywhere": "1"}).status_code == 303
+    assert "TEST MODE" in client.get("/settings").text
+    assert client.post("/settings/test", data={"action": "purge"}).status_code == 303
+    assert client.post("/settings/test", data={"action": "off", "back": "//evil.example"}).headers["location"] == "/settings#test"
+    assert "TEST MODE" not in client.get("/settings").text
+    assert client.post("/setup/finish").status_code == 303
+    client.get("/teachers"); assert "📘 Setup guide" not in client.get("/teachers").text
+    assert client.post("/setup/restart").headers["location"] == "/setup?step=welcome"

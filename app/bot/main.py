@@ -17,7 +17,7 @@ from ..logging_setup import setup as setup_logging
 from ..models import (Teacher, SessionSlot, ClassGroup, Subject, TeacherAttendance, Student, SessionSurvey,
                       LeaveRequest, Campus, TimetableEntry)
 from ..seed import seed
-from ..services import report_auto, report_daily, profiles, schedule_view as sv
+from ..services import report_auto, report_daily, profiles, schedule_view as sv, testmode
 from ..services import (attendance as att, sessions as ss, studentatt as sa, leave, reminders, settings as cfgs, backup)
 from .i18n import tr, all_langs
 from .student import srouter
@@ -206,7 +206,7 @@ def today_view(db, t: Teacher):
     now = ss.now_local()
     lang = t.lang
     reason = ss.no_class_reason(db, now.date(), t.faculty_id)
-    if reason:
+    if reason and not testmode.active(db, now):
         return tr(lang, "holiday_r", r=reason), ikb([[btn(tr(lang, "b_close"), "x")]])
     if t.id in leave.on_leave_ids(db, now.date()):
         return tr(lang, "on_leave"), ikb([[btn(tr(lang, "b_close"), "x")]])
@@ -270,7 +270,7 @@ async def start_teaching(m: Message):
         t = await need_ok(m, db)
         if not t:
             return
-        if ss.todays_entries(db, t.id, ss.now_local().date()):
+        if ss.todays_entries(db, t.id, ss.now_local().date()) and not testmode.active(db):
             return await send_today(m, t, db)
         rows = [[btn(s.label, f"slot:{s.id}")] for s in db.scalars(select(SessionSlot).order_by(SessionSlot.start))]
         if not rows:
@@ -284,8 +284,14 @@ async def pick_class(c: CallbackQuery):
     slot_id = int(c.data.split(":")[1])
     with SessionLocal() as db:
         t = get_teacher(db, c.from_user.id)
-        rows = [[btn(f"Y{k.year} · {k.name}", f"cls:{slot_id}:{k.id}")] for k in db.scalars(
-            select(ClassGroup).where(ClassGroup.faculty_id == t.faculty_id).order_by(ClassGroup.year, ClassGroup.name))]
+        if not t:
+            return await c.answer("/start", show_alert=True)
+        q = select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)
+        mine = db.scalars(q.where(ClassGroup.faculty_id == t.faculty_id)).all()
+        if not mine and testmode.active(db):  # testing before the faculty's classes exist: offer every class
+            mine = db.scalars(q).all()
+        rows = [[btn(f"Y{k.year} · {k.name}" if k.faculty_id == t.faculty_id else f"{k.faculty.name_en} · Y{k.year} · {k.name}",
+                     f"cls:{slot_id}:{k.id}")] for k in mine[:40]]
         rows.append([btn(tr(t.lang, "b_close"), "x")])
         await safe_edit(c.message, tr(t.lang, "pick_class"), ikb(rows))
     await c.answer()
@@ -297,8 +303,13 @@ async def pick_subject(c: CallbackQuery):
     with SessionLocal() as db:
         t = get_teacher(db, c.from_user.id)
         cls = db.get(ClassGroup, int(cls_id))
-        rows = [[btn(s.name, f"ses:{slot_id}:{cls_id}:{s.id}")] for s in db.scalars(
-            select(Subject).where(Subject.faculty_id == t.faculty_id, Subject.year.in_([0, cls.year if cls else 0])))]
+        if not t:
+            return await c.answer("/start", show_alert=True)
+        fac = cls.faculty_id if cls else t.faculty_id
+        subs = db.scalars(select(Subject).where(Subject.faculty_id == fac, Subject.year.in_([0, cls.year if cls else 0]))).all()
+        if not subs and testmode.active(db):
+            subs = db.scalars(select(Subject).order_by(Subject.faculty_id, Subject.name)).all()
+        rows = [[btn(s.name, f"ses:{slot_id}:{cls_id}:{s.id}")] for s in subs[:40]]
         rows.append([btn(tr(t.lang, "b_close"), "x")])
         await safe_edit(c.message, tr(t.lang, "pick_subject"), ikb(rows))
     await c.answer()
@@ -422,6 +433,8 @@ def _fmt(lang: str, r: att.Result) -> str:
                  late=tr(lang, "late", m=rec.late_minutes) if rec.is_late else tr(lang, "on_time"))
         if rec.end_slot_id:
             msg += tr(lang, "double", label=rec.slots_label, end=f"{r.extra['slots'][-1].end:%H:%M}")
+        if testmode.FLAG in (rec.flags or "").split(","):
+            msg += "\n" + tr(lang, "test_rec")
         if r.extra.get("skipped"):
             first = r.extra["skipped"][0]
             late = int((rec.start_time - datetime.combine(rec.day, first.start)).total_seconds() // 60)
@@ -821,11 +834,14 @@ def adm_view(db, t: Teacher):
         rows.append([btn("−", "camp:-10"), btn(f"Radius: {camp.radius_m:.0f} m", "noop"), btn("+", "camp:10")])
     for k in ("auto_approve_invited", "notify_head", "reminders_enabled"):
         rows.append([btn(f"{'✅' if v[k] else '⬜'} {cfgs.LABELS[k][0]}", f"cfgt:{k}")])
+    ti = testmode.info(db)
+    rows.append([btn(f"🧪 Test mode: ON until {ti['until']:%H:%M} - turn off" if ti["on"] else "🧪 Test mode: OFF - turn on for 2 h",
+                     "tmode")])
     rows.append([btn("⬅", "set:back"), btn(tr(t.lang, "b_close"), "x")])
     return tr(t.lang, "adm_title"), ikb(rows)
 
 
-@router.callback_query(F.data.startswith(("adm", "cfg:", "cfgt:", "camp:", "set:back")))
+@router.callback_query(F.data.startswith(("adm", "cfg:", "cfgt:", "camp:", "set:back", "tmode")))
 async def admin_cb(c: CallbackQuery):
     with SessionLocal() as db:
         t = get_teacher(db, c.from_user.id)
@@ -843,6 +859,11 @@ async def admin_cb(c: CallbackQuery):
         elif d.startswith("cfgt:"):
             k = d.split(":")[1]
             cfgs.set_value(db, k, 0 if cfgs.get_all(db)[k] else 1)
+        elif d == "tmode":
+            if testmode.active(db):
+                testmode.disable(db)
+            else:
+                testmode.enable(db, 2, False)
         elif d.startswith("camp:"):
             camp = db.scalar(select(Campus).where(Campus.active == True).order_by(Campus.id))  # noqa: E712
             if camp:

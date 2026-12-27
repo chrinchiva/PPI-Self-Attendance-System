@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block h1 %}📘 First-use guide{% endblock %}{% block head %}<style>
+.gsteps{display:flex;flex-direction:column;gap:2px}.gsteps a{display:flex;gap:.6rem;align-items:center;padding:.45rem .6rem;border-radius:9px;color:var(--text);text-decoration:none;font-size:.88rem}
+.gsteps a:hover{background:var(--head)}.gsteps a.on{background:color-mix(in srgb,var(--accent) 14%,transparent);font-weight:600}
+.gnum{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:.75rem;border:1.5px solid var(--border);flex:none}
+.gnum.ok{background:var(--ok);border-color:var(--ok);color:#fff}.gbody{line-height:1.65}.gbody .km{color:var(--muted);border-top:1px dashed var(--border);margin-top:.8rem;padding-top:.8rem}
+</style>{% endblock %}{% block body %}
+{% set L = 1 if lang=='km' else 0 %}
+<div class="card" style="margin-bottom:1rem"><div class="row" style="align-items:center"><b>{{ n_done }} / {{ steps|length }} {{ 'ជំហានរួចរាល់' if L else 'steps done' }}</b>
+<div class="bar" style="flex:1;min-width:160px;--c:var(--ok)"><i style="width:{{ (100*n_done/steps|length)|round|int }}%"></i></div>
+{% if not finished %}<form method="post" action="/setup/finish" data-confirm="{{ 'Close the guide? You can run it again from Settings → About & Updates.' }}"><button class="btn s sm">{{ 'បិទការណែនាំ' if L else 'Close the guide' }}</button></form>{% endif %}</div></div>
+<div class="grid" style="grid-template-columns:minmax(220px,290px) 1fr;align-items:start">
+<nav class="card gsteps">{% for s in steps %}<a href="/setup?step={{ s.key }}" class="{{ 'on' if s.key==cur.key }}"><span class="gnum {{ 'ok' if s.done }}">{{ '✓' if s.done else loop.index }}</span>{{ s.title[L] }}</a>{% endfor %}</nav>
+<div class="card gbody">
+<div class="row" style="align-items:center"><h2 style="margin:0">{{ i + 1 }}. {{ cur.title[L] }}</h2><span class="sp"></span>
+{% if cur.done %}<span class="badge b-ok">{{ 'រួចរាល់' if L else 'Done' }}</span>{% else %}<span class="badge b-warn">{{ 'មិនទាន់' if L else 'To do' }}</span>{% endif %}</div>
+<div style="margin-top:.6rem">{{ cur.body[L]|safe }}</div>
+{% if L == 0 %}<div class="km">{{ cur.body[1]|safe }}</div>{% endif %}
+
+{% set x = cur.extra %}
+{% if cur.key == 'bot' %}<p>{{ '✅' if x.token else '❌' }} token saved · {{ '✅ Bot online' if x.online else '❌ Bot offline' }}</p>{% endif %}
+{% if cur.key == 'structure' %}<p>Real classes: <b>{{ x.classes }}</b> · real subjects: <b>{{ x.subjects }}</b></p>{% endif %}
+{% if cur.key == 'teachers' %}<p>Teachers: <b>{{ x.teachers }}</b> · admins on Telegram: <b>{{ x.admins }}</b></p>{% endif %}
+{% if cur.key == 'students' %}<p>Students: <b>{{ x.students }}</b></p>{% endif %}
+{% if cur.key == 'timetable' %}<p>Timetable entries: <b>{{ x.entries }}</b></p>{% endif %}
+{% if cur.key == 'demo' %}{% set d = x.demo %}
+ {% if d.teachers or d.subjects or d.classes %}<p>Demo data found: <b>{{ d.teachers }}</b> teachers, <b>{{ d.classes }}</b> empty classes "Group A", <b>{{ d.subjects }}</b> subjects "… Fundamentals".</p>
+ <form method="post" action="/setup/demo/delete" data-confirm="Delete the demo teachers (with their timetable and test attendance), demo classes without students and unused demo subjects? A backup is made first."><button class="btn d">Remove demo data</button></form>
+ <small style="color:var(--muted)">Want to try the system first? Keep them and use Test mode, then come back.</small>
+ {% else %}<p>✅ No demo data left.</p>{% endif %}{% endif %}
+{% if cur.key == 'test' %}<p>Test mode is <b>{{ 'ON until ' ~ testmode.until.strftime('%d %b %H:%M') if testmode.on else 'OFF' }}</b>.</p>
+ {% if not testmode.on %}<form method="post" action="/settings/test" class="row"><input type="hidden" name="action" value="on"><input type="hidden" name="hours" value="2"><input type="hidden" name="back" value="/setup?step=test"><button class="btn">Turn test mode on for 2 hours</button></form>{% endif %}{% endif %}
+
+<div class="row" style="margin-top:1rem">{% for label,url in cur.links %}<a class="btn s" href="{{ url }}">{{ label }} →</a>{% endfor %}</div>
+<div class="row" style="margin-top:1.2rem;border-top:1px solid var(--border);padding-top:1rem;align-items:center">
+{% if prev %}<a class="btn s" href="/setup?step={{ prev }}">◀ {{ 'មុន' if L else 'Back' }}</a>{% endif %}<span class="sp"></span>
+{% if not cur.auto %}<form method="post" action="/setup/confirm"><input type="hidden" name="key" value="{{ cur.key }}"><input type="hidden" name="go_to" value="{{ cur.key if cur.done else (next or cur.key) }}">
+ {% if cur.done %}<input type="hidden" name="undo" value="1"><button class="btn s sm">{{ 'Mark as not done' }}</button>
+ {% else %}<button class="btn">✓ {{ 'សម្គាល់ថារួចរាល់' if L else 'Mark as done' }}{{ ' & next' if next }}</button>{% endif %}</form>
+{% elif not cur.done %}<small style="color:var(--muted)">{{ 'ជំហាននេះនឹងប្រែជាពណ៌បៃតងដោយស្វ័យប្រវត្តិ ពេលធ្វើរួច' if L else 'This step turns green by itself when it is done.' }}</small>{% endif %}
+{% if next %}<a class="btn {{ 's' if not cur.done and not cur.auto else '' }}" href="/setup?step={{ next }}">{{ 'បន្ទាប់' if L else 'Next' }} ▶</a>
+{% elif not finished %}<form method="post" action="/setup/finish"><button class="btn">🎉 {{ 'បញ្ចប់' if L else 'Finish' }}</button></form>{% endif %}
+</div></div></div>
+{% endblock %}

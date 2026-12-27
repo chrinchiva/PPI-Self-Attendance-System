@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..models import Student, StudentAttendance, TeacherAttendance, Campus, SessionSlot, Teacher, ClassGroup
-from . import geo, sessions as ss, settings as cfgs, studentatt as sa
+from . import geo, sessions as ss, settings as cfgs, studentatt as sa, testmode
 from .attendance import Result, _validate_location
 
 PREFIX = "s_"  # Telegram start payload prefix for students (teachers use the bare token)
@@ -64,7 +64,7 @@ def check_in(db: Session, st: Student, *, lat: float, lng: float, accuracy: floa
     if ta is None:
         return Result(False, "no_session")
     g = geo.check_geofence(lat, lng, list(db.scalars(select(Campus))))
-    if not g.inside:
+    if not g.inside and not (testmode.is_test(ta) and testmode.anywhere(db, now)):
         return Result(False, "outside", distance_m=g.distance_m, radius_m=g.radius_m)
     m = db.scalar(select(StudentAttendance).where(StudentAttendance.ta_id == ta.id, StudentAttendance.student_id == st.id))
     if m is not None and m.status == "permission":

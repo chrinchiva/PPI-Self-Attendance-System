@@ -17,7 +17,9 @@ def summary(db: Session, day: date, now: datetime | None = None) -> dict:
     C = {c.id: c for c in db.scalars(select(ClassGroup))}
     S = {s.id: s for s in db.scalars(select(Subject))}
     slots = {s.id: s for s in db.scalars(select(SessionSlot))}
-    recs = list(db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == day).order_by(TeacherAttendance.start_time)))
+    recs = [r for r in db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == day).order_by(TeacherAttendance.start_time))
+            if "test" not in (r.flags or "").split(",")]  # test-mode records are not real teaching
+    test_ta = {r.id for r in db.scalars(select(TeacherAttendance).where(TeacherAttendance.day == day))} - {r.id for r in recs}
     covered = {(r.teacher_id, sid) for r in recs for sid in ss.covered_slot_ids(db, r)}
     on_leave = leave.on_leave_ids(db, day)
     missed, scheduled = [], 0
@@ -37,6 +39,8 @@ def summary(db: Session, day: date, now: datetime | None = None) -> dict:
     # students per class
     cls_tot: dict[int, dict] = {}
     for m in db.scalars(select(StudentAttendance).where(StudentAttendance.day == day)):
+        if m.ta_id in test_ta:
+            continue
         d = cls_tot.setdefault(m.class_id, {"present": 0, "late": 0, "absent": 0, "permission": 0})
         d[m.status] = d.get(m.status, 0) + 1
     classes = []

@@ -19,6 +19,9 @@ def client(tmp_path, monkeypatch):
     with TestClient(web.app, follow_redirects=False) as c:
         r = c.post("/login", data={"username": "admin", "password": "ChangeMe123"})
         assert r.status_code == 303
+        with S() as db:  # the first-use guide would redirect "/" (tested in test_v34.py)
+            from app.services import setup_guide
+            setup_guide.finish(db)
         c.S = S
         yield c
 

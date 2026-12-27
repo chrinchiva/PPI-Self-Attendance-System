@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_ui.html" import icon, badge %}
 {% block head %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css"><script src="/static/vendor/leaflet/leaflet.js"></script><script src="/static/maplayers.js"></script>{% endblock %}
 {% block h1 %}{{ nav.settings }}{% endblock %}{% block body %}
-<div class="tabs"><a data-tab="rules" class="on">Rules</a><a data-tab="campus">Campus & map</a><a data-tab="sessions">Sessions</a><a data-tab="holidays">Holidays</a><a data-tab="look">Appearance</a><a data-tab="backup">Backup</a><a data-tab="security">Security</a><a data-tab="about">About & Updates</a></div>
+<div class="tabs"><a data-tab="rules" class="on">Rules</a><a data-tab="campus">Campus & map</a><a data-tab="sessions">Sessions</a><a data-tab="holidays">Holidays</a><a data-tab="look">Appearance</a><a data-tab="backup">Backup</a><a data-tab="security">Security</a><a data-tab="test">🧪 Test mode</a><a data-tab="about">About & Updates</a></div>
 
 <section class="pane on" id="rules"><form method="post" action="/settings/rules" class="card"><h2>Attendance rules (also editable in Telegram by admins)</h2>
 <div class="grid g3">{% for k,lab in labels.items() %}<label class="f"><span style="color:var(--text);font-weight:600">{{ lab[0] }}</span>
@@ -56,9 +56,31 @@
 {% for f,sz,at in backups %}<tr><td><a href="/backups/{{ f }}">{{ f }}</a></td><td>{{ (sz/1024)|round|int }} KB</td><td>{{ at }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No backups yet.</td></tr>{% endfor %}</tbody></table></div></section>
 
 
+<section class="pane" id="test"><div class="grid g2" style="align-items:start">
+<div class="card grid"><h2>🧪 Test mode {% if testmode.on %}<span class="badge b-ok">ON until {{ testmode.until.strftime('%d %b %H:%M') }}</span>{% else %}<span class="badge b-mute">OFF</span>{% endif %}</h2>
+<p style="margin:0">Use it when the system is new: teachers have no timetable yet, or it is not their session time, so a normal check-in is refused. While test mode is on:</p>
+<ul style="margin:0;padding-left:1.2rem;line-height:1.6">
+<li>every approved teacher can start <b>any session at any time</b> - also on holidays, without a timetable and later than the 30-min limit; the same session can be tried again;</li>
+<li>in Telegram: <b>▶️ Start Teaching</b> → session → class → subject → <b>📍 Send my location</b>, then <b>👥 Students</b>, then <b>⏹ End Teaching</b>; students can check in to that session with their QR-linked Telegram;</li>
+<li>records are marked <b>🧪 test</b>: visible on the dashboard, <b>never counted</b> in reports, the daily report or teaching time;</li>
+<li>late / missed reminders and head/admin alerts are paused;</li>
+<li>it switches itself off at the chosen time. Admins can also turn it on/off in Telegram (⚙️ Settings → 🔧 System settings).</li></ul>
+{% if testmode.on %}<form method="post" action="/settings/test"><input type="hidden" name="action" value="off"><button class="btn d">Turn test mode off now</button></form>
+{% else %}<form method="post" action="/settings/test" class="row" style="align-items:flex-end"><input type="hidden" name="action" value="on">
+<label class="f">Duration<select name="hours" class="inp"><option value="1">1 hour</option><option value="2" selected>2 hours</option><option value="4">4 hours</option><option value="8">8 hours (a working day)</option><option value="24">24 hours</option><option value="72">3 days</option></select></label>
+<label class="row" style="gap:.3rem"><input type="checkbox" name="anywhere" value="1"> also allow check-in <b>outside the campus</b> (testing from home / office)</label>
+<button class="btn">Turn test mode on</button></form>{% endif %}</div>
+<div class="card grid"><h2>Test records</h2><p style="margin:0"><b>{{ testmode.records }}</b> test record(s) are stored. They are kept out of every report, but delete them before you start for real so the attendance history is clean (students' "My attendance" also counts them until deleted).</p>
+<form method="post" action="/settings/test" data-confirm="Delete all test records and their student marks?"><input type="hidden" name="action" value="purge"><button class="btn d" {{ 'disabled' if not testmode.records }}>Delete all test records</button></form>
+<h2 style="margin-top:.6rem">Suggested test (15 minutes)</h2><ol style="margin:0;padding-left:1.2rem;line-height:1.6">
+<li>Turn test mode on for 2 hours.</li><li>Link one teacher (invite link) and one student (QR card).</li>
+<li>Teacher: ▶️ Start Teaching → send location. Check the dashboard: the session appears with 🧪.</li>
+<li>Student: 📍 Check in to class → send location. Teacher: 👥 Students → Submit.</li>
+<li>Teacher: ⏹ End Teaching. Open Reports: the test is not counted.</li><li>Delete the test records, turn test mode off.</li></ol></div></div></section>
 <section class="pane" id="about">
 <div class="card" style="display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap"><img src="{{ logo_url() }}" alt="" style="width:72px;height:72px;border-radius:16px;object-fit:contain">
 <div><h2 style="margin:0">PPI Attendance</h2><div style="color:var(--muted)">Version <b>{{ APP_VERSION }}</b> · Teacher &amp; student attendance with Telegram</div></div>
+<form method="post" action="/setup/restart"><button class="btn s">📘 Run the first-use guide again</button></form>
 <span class="sp"></span><span id="updBadge" class="badge {{ 'b-warn' if upd_cache.get('newer') else 'b-mute' }}">{{ 'Update ' ~ upd_cache.get('latest') ~ ' available' if upd_cache.get('newer') else 'Not checked' }}</span></div>
 
 <div class="card" style="margin-top:1rem"><h2>Software updates</h2>

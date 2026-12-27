@@ -28,7 +28,7 @@ from datetime import timezone
 from ..version import VERSION
 from .. import paths
 from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
-from ..services import profiles as prof, schedule_view as sv, report_daily as rd
+from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide
 from ..models import CalendarEvent
 from .i18n import NAV
 from .security import hash_password, verify_password
@@ -144,8 +144,14 @@ def render(request: Request, name: str, user: User | None = None, db: Session | 
     flash_ = request.session.pop("flash", None)
     al = alerts(db) if (db is not None and user) else {"teachers": 0, "leave": 0}
     bs = bot_status(db) if (db is not None and user) else {"online": False, "age": None, "username": ""}
+    tm = testmode.info(db) if (db is not None and user) else {"on": False}
+    gd = None
+    if db is not None and user and not guide.is_done(db):
+        st_ = guide.steps(db, user, bs["online"])
+        gd = {"done": sum(s["done"] for s in st_), "total": len(st_)}
     return templates.TemplateResponse(request, name, {"user": user, "lang": lang, "nav": NAV[lang], "flash": flash_,
-                                                      "alerts": al, "bot": bs, "weekdays": WEEKDAYS, "path": request.url.path, **ctx})
+                                                      "alerts": al, "bot": bs, "weekdays": WEEKDAYS, "path": request.url.path,
+                                                      "testmode": tm, "guide": gd, **ctx})
 
 
 def flash(request: Request, msg: str, error: bool = False):
@@ -283,6 +289,9 @@ def dashboard_data(db: Session) -> dict:
 
 @app.get("/")
 def dashboard(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if not guide.is_done(db) and not request.session.get("guide_seen"):  # first launch: open the setup guide once per login
+        request.session["guide_seen"] = 1
+        return go("/setup")
     d = dashboard_data(db)
     d["pending"] = alerts(db)["teachers"]
     return render(request, "dashboard.html", user, db, **d)
@@ -1590,3 +1599,68 @@ def daily_settings(request: Request, on: str = Form(""), hour: int = Form(18), u
     db.commit()
     flash(request, "Daily report settings saved")
     return go("/reports/daily")
+
+
+# ---------------- first-use guide ----------------
+@app.get("/setup")
+def setup_page(request: Request, step: str = "", user: User = Depends(need_user), db: Session = Depends(get_db)):
+    request.session["guide_seen"] = 1
+    steps = guide.steps(db, user, bot_status(db)["online"])
+    keys = [s["key"] for s in steps]
+    if step not in keys:  # first step that is not done yet
+        step = next((s["key"] for s in steps if not s["done"]), keys[0])
+    i = keys.index(step)
+    return render(request, "setup.html", user, db, steps=steps, cur=steps[i], i=i,
+                  prev=keys[i - 1] if i else None, next=keys[i + 1] if i + 1 < len(keys) else None,
+                  n_done=sum(s["done"] for s in steps), finished=guide.is_done(db))
+
+
+@app.post("/setup/confirm")
+def setup_confirm(request: Request, key: str = Form(), go_to: str = Form(""), undo: str = Form(""),
+                  user: User = Depends(need_user), db: Session = Depends(get_db)):
+    guide.confirm(db, key, not undo)
+    return go(f"/setup?step={go_to or key}")
+
+
+@app.post("/setup/finish")
+def setup_finish(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    guide.finish(db)
+    audit(db, user, "finish", "setup_guide", None, "")
+    db.commit()
+    flash(request, "Setup guide closed - run it again any time from Settings → About & Updates")
+    return go("/")
+
+
+@app.post("/setup/restart")
+def setup_restart(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    guide.restart(db)
+    return go("/setup?step=welcome")
+
+
+@app.post("/setup/demo/delete")
+def setup_demo_delete(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    bk = backup.backup_now(int(cfgs.get_text(db, "backup_keep", "30") or 30))
+    n = guide.delete_demo(db)
+    audit(db, user, "delete", "demo_data", None, f"{n} backup={bk}")
+    db.commit()
+    flash(request, f"Demo data removed: {n['teachers']} teachers, {n['classes']} classes, {n['subjects']} subjects"
+                   + (f" (backup {os.path.basename(bk)})" if bk else ""))
+    return go("/setup?step=demo")
+
+
+# ---------------- test mode ----------------
+@app.post("/settings/test")
+def test_mode_save(request: Request, action: str = Form(), hours: float = Form(2), anywhere: str = Form(""),
+                   back: str = Form("/settings#test"), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if action == "on":
+        u = testmode.enable(db, hours, bool(anywhere))
+        msg = f"Test mode ON until {u:%d %b %H:%M}" + (" (check-in from anywhere)" if anywhere else "")
+    elif action == "purge":
+        msg = f"Deleted {testmode.purge(db)} test record(s)"
+    else:
+        testmode.disable(db)
+        msg = "Test mode OFF - normal rules apply again"
+    audit(db, user, "test_mode", "settings", None, msg)
+    db.commit()
+    flash(request, msg)
+    return go(back if back.startswith("/") and not back.startswith("//") else "/settings#test")

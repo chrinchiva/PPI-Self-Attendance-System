@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (77 tests)
+`python -m pytest -q`  (82 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -76,3 +76,7 @@ See `RELEASING.md` to build and publish versions.
 - **Daily Report** (sidebar): on time / late / missed / on leave / students per class; Excel; send to admins on Telegram now or automatically every day at a set hour.
 - **Schedules**: 🗓 My schedule in the bot for teachers and students, weekly schedule on teacher/student pages, search box in the top bar, and **Timetable -> Schedule check** (double bookings, teachers/classes without schedule, not on Telegram, registration progress). How to collect schedules: `docs/SCHEDULE_GUIDE.md`.
 - Upgrade: install as usual; the database adds the new columns and the calendar table by itself.
+
+## v3.4.1 - First-use guide, Test mode
+- **First-use guide** (📘): opens after the first login (also once after upgrading) and walks through 13 steps in Khmer + English: password, Telegram bot, campus, sessions, rules, test mode, academic calendar, remove demo data, classes/subjects, teachers + admins, students + QR cards, timetable + schedule check, daily report + backup. Steps tick green by themselves when done; a top-bar chip brings you back. Run it again: Settings -> About & Updates -> *Run the first-use guide again*.
+- **Test mode** (Settings -> 🧪 Test mode, or Telegram admin settings): for 1 h - 3 days every teacher can start any session at any time (no timetable needed, holidays and the 30-min limit ignored, repeatable), optionally from outside the campus. Test records are marked 🧪, never counted in reports or the daily report, late/missed alerts are paused, and *Delete all test records* cleans up. It switches itself off.

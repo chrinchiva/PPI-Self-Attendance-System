@@ -131,8 +131,8 @@ def teacher_rows(db: Session, start: date | None, end: date | None, cfg: ReportC
     rows = []
     for r in db.scalars(q):
         t = T.get(r.teacher_id)
-        if not t or (faculty_id and t.faculty_id != faculty_id):
-            continue
+        if not t or (faculty_id and t.faculty_id != faculty_id) or "test" in (r.flags or "").split(","):
+            continue  # test-mode records never count
         m = counted_minutes(r, L[r.slot_id], cfg, L.get(r.end_slot_id))
         rows.append({"day": r.day, "teacher_id": t.id, "teacher": t.name, "code": t.teacher_code, "faculty": t.faculty.name_en,
                      "class": class_label(C.get(r.class_id)), "subject": S[r.subject_id].name if r.subject_id in S else "",
@@ -208,7 +208,8 @@ def student_rows(db: Session, start: date | None, end: date | None, class_id: in
     rows = []
     for m, ta in db.execute(q):
         c = C.get(m.class_id)
-        if not c or (faculty_id and c.faculty_id != faculty_id) or (year and c.year != year):
+        if not c or (faculty_id and c.faculty_id != faculty_id) or (year and c.year != year) \
+                or "test" in (ta.flags or "").split(","):
             continue
         st = ST.get(m.student_id)
         if not st:
