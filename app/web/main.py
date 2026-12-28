@@ -28,7 +28,7 @@ from datetime import timezone
 from ..version import VERSION
 from .. import paths
 from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
-from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io
+from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io, student_io, info_change as ic
 from ..models import CalendarEvent, InfoFix
 from .i18n import NAV
 from .security import hash_password, verify_password
@@ -499,6 +499,21 @@ def classes_page(request: Request, faculty: int = 0, year: int = 0, shift: str =
                   years=YEARS, f=faculty, y=year, sh=shift, archived=archived, n_arch=n_arch)
 
 
+@app.get("/classes/students-template.xlsx")
+def students_template(data: int = 0, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    """One sheet per active class; data=1 also lists the students already there."""
+    return xlsx(student_io.workbook(db, bool(data)), "students_all_classes.xlsx")
+
+
+@app.post("/classes/students-import")
+async def students_import_all(request: Request, file: UploadFile = File(), user: User = Depends(need_user),
+                              db: Session = Depends(get_db)):
+    res = student_io.import_workbook(db, await file.read())
+    audit(db, user, "import", "student", None, f"all classes ok={res['ok']} added={res.get('added')} updated={res.get('updated')}")
+    db.commit()
+    return render(request, "import_result.html", user, db, res=res, what="Student import (all classes)", back="/classes")
+
+
 @app.post("/classes/add")
 def class_add(request: Request, name: str = Form(), faculty_id: int = Form(), year: int = Form(1),
               shift: str = Form("morning"), user: User = Depends(need_user), db: Session = Depends(get_db)):
@@ -715,10 +730,35 @@ def verify_ask(request: Request, who: str = Form(), all_again: str = Form(""), b
 @app.post("/verify/fix/{fid}/done")
 def verify_fix_done(request: Request, fid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
     fx = db.get(InfoFix, fid)
-    if fx:
+    if fx and fx.status == "open" and not ic.changes(fx):  # a proposed value must be approved or rejected instead
         fx.status, fx.done_by, fx.done_at = "done", user.username, ss.now_local()
         audit(db, user, "update", "info_fix", fid, "done")
         db.commit()
+    return go("/verify")
+
+
+@app.post("/verify/fix/{fid}/approve")
+def verify_fix_approve(request: Request, fid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    fx = db.get(InfoFix, fid)
+    if fx and ic.approve(db, fx, user.username):
+        audit(db, user, "update", "info_fix", fid, f"approved student={fx.person_id} {', '.join(ic.changes(fx))}")
+        db.commit()
+        flash(request, "Change approved and saved - the student is told in Telegram")
+    else:
+        flash(request, "This request is no longer open (already handled, or the student sent a newer one)", True)
+    return go("/verify")
+
+
+@app.post("/verify/fix/{fid}/reject")
+def verify_fix_reject(request: Request, fid: int, reason: str = Form(""), user: User = Depends(need_user),
+                      db: Session = Depends(get_db)):
+    fx = db.get(InfoFix, fid)
+    if fx and ic.reject(db, fx, user.username, reason):
+        audit(db, user, "update", "info_fix", fid, f"rejected student={fx.person_id} {', '.join(ic.changes(fx))}")
+        db.commit()
+        flash(request, "Request rejected - nothing was changed")
+    else:
+        flash(request, "This request is no longer open (already handled, or the student sent a newer one)", True)
     return go("/verify")
 
 

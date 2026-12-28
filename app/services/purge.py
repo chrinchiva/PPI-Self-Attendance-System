@@ -4,7 +4,7 @@ impact() counts what would go (shown on the confirm page); delete() removes it. 
 from sqlalchemy import select, update, delete as sql_delete, func
 from sqlalchemy.orm import Session
 
-from . import profiles
+from . import info_change, profiles
 
 from ..models import (Teacher, ClassGroup, Student, Subject, Campus, Faculty, TimetableEntry, TeacherAttendance,
                       StudentAttendance, SessionSurvey, LeaveRequest, ReminderLog)
@@ -93,6 +93,7 @@ def delete(db: Session, kind: str, oid: int) -> None:
         o = db.get(MODEL[kind], oid)
         if o is not None:
             profiles.delete_photo(o.photo)
+        info_change.purge_people(db, kind, [oid])
     if kind == "teacher":
         _drop_sessions(db, _ta_ids(db, TeacherAttendance.teacher_id == oid))
         db.execute(sql_delete(TimetableEntry).where(TimetableEntry.teacher_id == oid))
@@ -107,6 +108,7 @@ def delete(db: Session, kind: str, oid: int) -> None:
             profiles.delete_photo(ph)
         db.execute(sql_delete(StudentAttendance).where(StudentAttendance.class_id == oid))
         if sids:
+            info_change.purge_people(db, "student", sids)
             db.execute(sql_delete(StudentAttendance).where(StudentAttendance.student_id.in_(sids)))
         db.execute(sql_delete(Student).where(Student.class_id == oid))
         db.execute(sql_delete(TimetableEntry).where(TimetableEntry.class_id == oid))

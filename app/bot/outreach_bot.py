@@ -9,13 +9,13 @@ from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy import select
 
 from ..config import config
 from ..db import SessionLocal
 from ..models import Outbox, Student, Teacher
-from ..services import outreach as orc
+from ..services import info_change as ic, outreach as orc, profiles
 from .i18n import tr, all_langs
 
 orouter = Router()
@@ -24,6 +24,10 @@ log = logging.getLogger("ppi.bot.outreach")
 
 class FixS(StatesGroup):
     text = State()
+
+
+class ChS(StatesGroup):  # student proposes a new value for one field
+    value = State()
 
 
 def _person(db, tg_id: int):
@@ -54,6 +58,8 @@ async def verify_cb(c: CallbackQuery, state: FSMContext):
         except TelegramBadRequest:
             pass
         await c.message.answer(tr(lang, "vf_thanks"))
+    elif kind == "s":  # students choose the field and send the new value; an admin approves it
+        await c.message.answer(tr(lang, "ch_pick"), reply_markup=_fields_kb(lang))
     else:
         await state.set_state(FixS.text)
         await state.update_data(kind=kind, pid=pid)
@@ -72,6 +78,75 @@ async def fix_text(m: Message, state: FSMContext):
             return await m.answer(tr(lang, "cancelled"))
         fx = orc.report_fix(db, data.get("kind", ""), int(data.get("pid") or 0), m.from_user.id, m.text)
     await m.answer(tr(lang, "vf_fix_ok" if fx else "vf_not_you"))
+
+
+# ------------------------------------------------------------------ student: request a change
+MENU_KEYS = ("sb_checkin", "sb_att", "sb_schedule", "sb_profile", "sb_lang", "sb_register", "b_events")
+
+
+def _fields_kb(lang: str) -> InlineKeyboardMarkup:
+    b = [InlineKeyboardButton(text=ic.label(f, lang), callback_data=f"ch:f:{f}") for f in ic.FIELDS]
+    return InlineKeyboardMarkup(inline_keyboard=[b[i:i + 2] for i in range(0, len(b), 2)]
+                                + [[InlineKeyboardButton(text=tr(lang, "ch_other"), callback_data="ch:other")]])
+
+
+@orouter.callback_query(F.data.startswith("ch:"))
+async def change_cb(c: CallbackQuery, state: FSMContext):
+    from .student import ask_kb
+    with SessionLocal() as db:
+        k, p = _person(db, c.from_user.id)
+        if k != "student":
+            return await c.answer(tr(p.lang if p else "km", "vf_not_you"), show_alert=True)
+        lang, pid, active = p.lang, p.id, p.status == "active"
+    if not active:
+        return await c.answer(tr(lang, "stu_left"), show_alert=True)
+    what = c.data[3:]
+    if what == "menu":
+        await c.message.answer(tr(lang, "ch_pick"), reply_markup=_fields_kb(lang))
+    elif what == "other":  # ID, name, class: only an admin can change these
+        await state.set_state(FixS.text)
+        await state.update_data(kind="s", pid=pid)
+        await c.message.answer(tr(lang, "ch_ask_other"))
+    elif what[2:] in ic.FIELDS:
+        await state.set_state(ChS.value)
+        await state.update_data(field=what[2:])
+        await c.message.answer(tr(lang, "ch_ask_photo" if what[2:] == "photo" else
+                                  "ch_ask_dob" if what[2:] == "dob" else "ch_ask", x=ic.label(what[2:], lang)),
+                               reply_markup=ask_kb(lang, what[2:], skip=False))
+    await c.answer()
+
+
+@orouter.message(ChS.value)
+async def change_value(m: Message, state: FSMContext):
+    from .main import download_photo
+    from .student import get_student, smenu
+    field = (await state.get_data()).get("field")
+    with SessionLocal() as db:
+        st = get_student(db, m.from_user.id)
+        if st is None or field not in ic.FIELDS:
+            return await state.clear()
+        lang, menu, text = st.lang, smenu(st.lang, st), m.text or ""
+        if text.startswith("/") or text in all_langs("b_cancel") or any(text in all_langs(k) for k in MENU_KEYS):
+            await state.clear()
+            return await m.answer(tr(lang, "cancelled"), reply_markup=menu)
+        if st.status != "active":
+            await state.clear()
+            return await m.answer(tr(lang, "stu_left"), reply_markup=menu)
+        if field == "photo":
+            data = await download_photo(m)
+            try:
+                value = profiles.save_photo("student", st.id, data or b"")  # kept aside until approved
+            except ValueError:
+                return await m.answer(tr(lang, "photo_bad"))
+        elif field == "phone" and m.contact:
+            value = ic.parse_value("phone", m.contact.phone_number) if m.contact.user_id == m.from_user.id else None
+        else:
+            value = ic.parse_value(field, text)
+        if not value:
+            return await m.answer(tr(lang, "ch_bad", x=ic.label(field, lang)))
+        fx = ic.propose(db, st, field, value)
+    await state.clear()
+    await m.answer(tr(lang, "ch_sent" if fx else "ch_same", x=ic.label(field, lang)), reply_markup=menu)
 
 
 @orouter.message(F.text.in_(all_langs("b_events")))

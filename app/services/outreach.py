@@ -205,13 +205,17 @@ def verify_stats(db: Session) -> dict:
 
 
 def fixes(db: Session, status: str = "open") -> list[dict]:
+    from . import info_change
     out = []
     q = select(InfoFix).order_by(InfoFix.created_at.desc())
-    if status != "all":
+    if status == "done":  # handled: approved, fixed or rejected
+        q = q.where(InfoFix.status.in_(["done", "rejected"]))
+    elif status != "all":
         q = q.where(InfoFix.status == status)
     for fx in db.scalars(q.limit(300)):
         p = db.get(Teacher if fx.kind == "teacher" else Student, fx.person_id)
-        out.append({"f": fx, "p": p, "url": (f"/teachers/{fx.person_id}" if fx.kind == "teacher" else f"/students/{fx.person_id}")})
+        ch = info_change.changes(fx)
+        out.append({"f": fx, "p": p, "photo": ch.get("photo"), "proposed": bool(ch), "url": (f"/teachers/{fx.person_id}" if fx.kind == "teacher" else f"/students/{fx.person_id}")})
     return out
 
 

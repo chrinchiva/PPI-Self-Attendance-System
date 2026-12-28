@@ -136,3 +136,36 @@ def test_package_import_joint_class_and_rollback(db):
     res = schedule_io.import_workbook(db, buf.getvalue())
     assert not res["ok"]
     assert len(db.scalars(select(ClassGroup)).all()) == n_cls      # Year 4 class not kept
+
+
+def test_student_import_all_classes(db):
+    from app.services import student_io
+    from app.models import Student
+    f = db.scalar(select(Faculty))
+    a = ClassGroup(faculty_id=f.id, name="B'CE21-4B", year=4, shift="weekend")
+    b = ClassGroup(faculty_id=f.id, name="B.CE20-4A", year=4, shift="morning")
+    db.add_all([a, b]); db.commit()
+    wb = load_workbook(io.BytesIO(student_io.workbook(db)))
+    names = student_io.sheet_names(student_io._active(db))
+    assert names[a.id] == "B'CE21-4B" and names[a.id] in wb.sheetnames and "Classes" in wb.sheetnames
+    assert sum(1 for n in names.values() if n.startswith("C")) >= 2        # demo 'Group A' x faculties -> unique names
+    wb[names[a.id]].append(["S1", "Sok", "012", "ស្រី", "31/05/2006", None, "099", None, None])
+    wb[names[b.id]].append(["S2", "Dara", None, "M", None])
+    buf = io.BytesIO(); wb.save(buf)
+    res = student_io.import_workbook(db, buf.getvalue())
+    assert res["ok"] and res["added"] == 2 and res["classes"] == 2, res
+    s1 = db.scalar(select(Student).where(Student.student_code == "S1"))
+    assert s1.class_id == a.id and s1.gender == "female" and s1.dob.year == 2006 and s1.invite_token
+    again = student_io.import_workbook(db, buf.getvalue())
+    assert again["ok"] and again["added"] == 0 and again["unchanged"] == 2
+    wb[names[b.id]].append(["S1", "Sok again"])                            # S1 belongs to another class
+    wb[names[b.id]].append(["S3", "", None, "X", "99/99/2000"])
+    buf = io.BytesIO(); wb.save(buf)
+    bad = student_io.import_workbook(db, buf.getvalue())
+    assert not bad["ok"] and len(bad["errors"]) == 2 and "placement" in " ".join(bad["errors"])
+    assert db.scalar(select(Student).where(Student.student_code == "S3")) is None
+
+
+def test_web_students_all_classes(client):
+    assert client.get("/classes/students-template.xlsx").content[:2] == b"PK"
+    assert "Students of all classes" in client.get("/classes").text

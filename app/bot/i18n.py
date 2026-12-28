@@ -193,6 +193,16 @@ T["en"].update({
   "vf_ask_fix": "✏️ Please type what is wrong and the correct information (e.g. \"Phone: 012 345 678\"). The admin will fix it.",
   "vf_fix_ok": "📝 Thank you. Your correction was sent to the admin.",
   "vf_not_you": "This message is not for this Telegram account.",
+  "b_change": "✏️ Request a change", "ch_pick": "✏️ What do you want to change? The admin must approve it first.",
+  "ch_other": "Name / ID / class / other",
+  "ch_ask": "✏️ {x}: send the new value.", "ch_ask_dob": "✏️ {x}: send the date like 31/05/2005.",
+  "ch_ask_photo": "🖼 Send a clear photo of your face (as a photo).",
+  "ch_ask_other": "✏️ Type what is wrong and the correct information. Only the admin can change the ID, name and class.",
+  "ch_bad": "❌ That is not valid for: {x}. Please try again or Cancel.",
+  "ch_same": "ℹ️ {x} is already the same - nothing to change.",
+  "ch_sent": "📝 Sent. {x} will change after the admin approves it. You will get a message.",
+  "ch_waiting": "⏳ Waiting for approval: {x}",
+  "reg_locked": "🔒 Your registration is complete. To change something, open 👤 My profile → ✏️ Request a change.",
 })
 T["km"].update({
   "b_events": "📅 ព្រឹត្តិការណ៍ និងព័ត៌មាន",
@@ -202,6 +212,16 @@ T["km"].update({
   "vf_ask_fix": "✏️ សូមសរសេរអ្វីដែលខុស និងព័ត៌មានត្រឹមត្រូវ (ឧ. \"ទូរស័ព្ទ៖ 012 345 678\")។ អ្នកគ្រប់គ្រងនឹងកែតម្រូវ។",
   "vf_fix_ok": "📝 សូមអរគុណ។ ការកែតម្រូវរបស់អ្នកត្រូវបានផ្ញើទៅអ្នកគ្រប់គ្រង។",
   "vf_not_you": "សារនេះមិនមែនសម្រាប់គណនី Telegram នេះទេ។",
+  "b_change": "✏️ ស្នើកែព័ត៌មាន", "ch_pick": "✏️ តើអ្នកចង់កែអ្វី? អ្នកគ្រប់គ្រងត្រូវយល់ព្រមជាមុនសិន។",
+  "ch_other": "ឈ្មោះ / អត្តលេខ / ថ្នាក់ / ផ្សេងៗ",
+  "ch_ask": "✏️ {x}៖ សូមផ្ញើព័ត៌មានថ្មី។", "ch_ask_dob": "✏️ {x}៖ សូមសរសេរដូចជា 31/05/2005។",
+  "ch_ask_photo": "🖼 សូមផ្ញើរូបថតមុខច្បាស់ៗ (ជារូបថត)។",
+  "ch_ask_other": "✏️ សូមសរសេរអ្វីដែលខុស និងព័ត៌មានត្រឹមត្រូវ។ អត្តលេខ ឈ្មោះ និងថ្នាក់ កែបានតែដោយអ្នកគ្រប់គ្រង។",
+  "ch_bad": "❌ ព័ត៌មាននេះមិនត្រឹមត្រូវសម្រាប់៖ {x}។ សូមព្យាយាមម្តងទៀត ឬបោះបង់។",
+  "ch_same": "ℹ️ {x} ដូចព័ត៌មានដែលមានស្រាប់ - មិនចាំបាច់កែទេ។",
+  "ch_sent": "📝 បានផ្ញើ។ {x} នឹងប្តូរក្រោយអ្នកគ្រប់គ្រងយល់ព្រម។ អ្នកនឹងទទួលបានសារ។",
+  "ch_waiting": "⏳ កំពុងរង់ចាំការយល់ព្រម៖ {x}",
+  "reg_locked": "🔒 ការចុះឈ្មោះរបស់អ្នកបានបញ្ចប់។ បើចង់កែ សូមចុច 👤 ព័ត៌មានខ្ញុំ → ✏️ ស្នើកែព័ត៌មាន។",
 })
 
 

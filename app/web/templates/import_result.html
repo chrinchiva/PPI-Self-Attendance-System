@@ -3,6 +3,7 @@
 {% if res.ok and res.updated is defined %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.updated }} updated, {{ res.unchanged }} unchanged</h2>
 {% if res.faculties_created %}<p>New faculties / units created: <b>{{ res.faculties_created|join(', ') }}</b></p>{% endif %}
 {% if back == '/teachers' %}<p>Next: <a href="/teachers/invites.xlsx">export the invite links</a> and send each teacher their link.</p>{% endif %}
+{% if res.classes is defined %}<p>{{ res.classes }} classes had students in the file. Next: print the student QR cards on each class page so students link their Telegram.</p>{% endif %}
 {% elif res.ok %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.skipped }} skipped (already existed or slot occupied)</h2>
 {% if res.classes_added is defined or res.sessions_set is defined %}<p>Also applied from the same file:
 {% if res.sessions_set is defined %}{{ res.sessions_set }} session times set · {% endif %}{% if res.teachers_added is defined %}{{ res.teachers_added }} teachers added · {% endif %}{% if res.classes_added is defined %}{{ res.classes_added }} classes added ({{ res.classes_updated }} shift updated) · {% endif %}{% if res.subjects_added is defined %}{{ res.subjects_added }} subjects added{% endif %}</p>

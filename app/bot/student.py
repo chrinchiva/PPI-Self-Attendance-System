@@ -5,12 +5,12 @@ from aiogram import F, Router
 from aiogram.filters import CommandStart, CommandObject, Filter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, KeyboardButton
 from sqlalchemy import select
 from ..config import config
 from ..db import SessionLocal
 from ..models import Student, ClassGroup, SessionSlot, Subject
-from ..services import student_self as ssf, sessions as ss, profiles, schedule_view as sv
+from ..services import student_self as ssf, sessions as ss, profiles, schedule_view as sv, info_change as ic
 from .i18n import tr, all_langs
 
 srouter = Router()
@@ -175,7 +175,10 @@ async def my_profile(m: Message):
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
         text, f = profile_text(db, st), profiles.photo_file(st.photo)
-        kb = smenu(st.lang, st)
+        wait = ic.pending(db, st)
+        if wait:
+            text += "\n" + tr(st.lang, "ch_waiting", x=", ".join(ic.label(k, st.lang) for k in wait))
+        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=tr(st.lang, "b_change"), callback_data="ch:menu")]])
     if f:
         await m.answer_photo(FSInputFile(f), caption=text, parse_mode="HTML", reply_markup=kb)
     else:
@@ -191,26 +194,65 @@ def _skip(m: Message) -> bool:
     return (m.text or "") in all_langs("b_skip_step")
 
 
+def ask_kb(lang: str, field: str, skip: bool = True) -> ReplyKeyboardMarkup:
+    """Keyboard for entering one field (registration step or change request)."""
+    rows = {"gender": [[KeyboardButton(text=tr(lang, k)) for k in ("g_male", "g_female", "g_other")]],
+            "phone": [[KeyboardButton(text=tr(lang, "reg_share"), request_contact=True)]]}.get(field, [])
+    if skip:
+        return _step_kb(lang, *rows)
+    return ReplyKeyboardMarkup(keyboard=rows + [[KeyboardButton(text=tr(lang, "b_cancel"))]], resize_keyboard=True)
+
+
+# registration steps in order: (student field, state, question)
+STEPS = [("gender", SReg.gender, "reg_gender"), ("dob", SReg.dob, "reg_dob"), ("phone", SReg.phone, "reg_phone"),
+         ("parent_name", SReg.parent, "reg_parent"), ("parent_phone", SReg.pphone, "reg_pphone"),
+         ("address", SReg.address, "reg_address"), ("photo", SReg.photo, "reg_photo")]
+
+
+def next_step(st: Student, after: str | None = None):
+    """Next step after field `after`. Once registered / verified, filled fields are locked and skipped."""
+    names = [f for f, _, _ in STEPS]
+    for step in STEPS[names.index(after) + 1 if after else 0:]:
+        if not (ic.locked(st) and getattr(st, step[0])):
+            return step
+    return None
+
+
+async def _advance(m: Message, state: FSMContext, after: str | None = None):
+    with SessionLocal() as db:
+        st = get_student(db, m.from_user.id)
+        lang, step = st.lang, next_step(st, after)
+        text, kb = profile_text(db, st), smenu(st.lang, st)
+    if step is None:
+        await state.clear()
+        return await m.answer(tr(lang, "reg_done") + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
+    await state.set_state(step[1])
+    await m.answer(tr(lang, step[2]), reply_markup=ask_kb(lang, step[0]))
+
+
 async def reg_start(m: Message, state: FSMContext, lang: str):
-    await state.set_state(SReg.gender)
     await m.answer(tr(lang, "reg_intro", n=7))
-    await m.answer(tr(lang, "reg_gender"), reply_markup=_step_kb(lang, [KeyboardButton(text=tr(lang, "g_male")),
-                                                                         KeyboardButton(text=tr(lang, "g_female")),
-                                                                         KeyboardButton(text=tr(lang, "g_other"))]))
+    await _advance(m, state)
 
 
 @srouter.message(F.text.in_(all_langs("sb_register")), IsStudent())
 async def reg_begin(m: Message, state: FSMContext):
     with SessionLocal() as db:
-        lang = get_student(db, m.from_user.id).lang
+        st = get_student(db, m.from_user.id)
+        lang = st.lang
+        if ic.locked(st) and not profiles.student_missing(st):  # an old keyboard may still show the button
+            await state.clear()
+            return await m.answer(tr(lang, "reg_locked"), reply_markup=smenu(lang, st))
     await reg_start(m, state, lang)
 
 
 def _save(tg_id: int, **kw) -> Student:
     with SessionLocal() as db:
         st = get_student(db, tg_id)
+        lock = ic.locked(st)
         for k, v in kw.items():
-            setattr(st, k, v)
+            if not (lock and getattr(st, k)):  # locked: only empty fields may be filled in directly
+                setattr(st, k, v)
         if not profiles.student_missing(st) and not st.registered_at:
             st.registered_at = ss.now_local()
         db.commit()
@@ -229,8 +271,7 @@ async def reg_gender(m: Message, state: FSMContext):
     if not _skip(m):
         g = {tr(x, k): v for x in ("en", "km") for k, v in (("g_male", "male"), ("g_female", "female"), ("g_other", "other"))}
         _save(m.from_user.id, gender=g.get(m.text) or profiles.gender(m.text))
-    await state.set_state(SReg.dob)
-    await m.answer(tr(lang, "reg_dob"), reply_markup=_step_kb(lang))
+    await _advance(m, state, "gender")
 
 
 @srouter.message(SReg.dob, F.text)
@@ -241,8 +282,7 @@ async def reg_dob(m: Message, state: FSMContext):
         if not d:
             return await m.answer(tr(lang, "reg_dob_bad"))
         _save(m.from_user.id, dob=d)
-    await state.set_state(SReg.phone)
-    await m.answer(tr(lang, "reg_phone"), reply_markup=_step_kb(lang, [KeyboardButton(text=tr(lang, "reg_share"), request_contact=True)]))
+    await _advance(m, state, "dob")
 
 
 def _phone(v: str) -> str | None:
@@ -262,8 +302,7 @@ async def reg_phone(m: Message, state: FSMContext):
         if not ph:
             return await m.answer(tr(lang, "reg_phone_bad"))
         _save(m.from_user.id, phone=ph)
-    await state.set_state(SReg.parent)
-    await m.answer(tr(lang, "reg_parent"), reply_markup=_step_kb(lang))
+    await _advance(m, state, "phone")
 
 
 @srouter.message(SReg.parent, F.text)
@@ -271,8 +310,7 @@ async def reg_parent(m: Message, state: FSMContext):
     lang = _lang(m.from_user.id)
     if not _skip(m):
         _save(m.from_user.id, parent_name=m.text.strip()[:120])
-    await state.set_state(SReg.pphone)
-    await m.answer(tr(lang, "reg_pphone"), reply_markup=_step_kb(lang))
+    await _advance(m, state, "parent_name")
 
 
 @srouter.message(SReg.pphone, F.text)
@@ -283,8 +321,7 @@ async def reg_pphone(m: Message, state: FSMContext):
         if not ph:
             return await m.answer(tr(lang, "reg_phone_bad"))
         _save(m.from_user.id, parent_phone=ph)
-    await state.set_state(SReg.address)
-    await m.answer(tr(lang, "reg_address"), reply_markup=_step_kb(lang))
+    await _advance(m, state, "parent_phone")
 
 
 @srouter.message(SReg.address, F.text)
@@ -292,8 +329,7 @@ async def reg_address(m: Message, state: FSMContext):
     lang = _lang(m.from_user.id)
     if not _skip(m):
         _save(m.from_user.id, address=m.text.strip()[:250])
-    await state.set_state(SReg.photo)
-    await m.answer(tr(lang, "reg_photo"), reply_markup=_step_kb(lang))
+    await _advance(m, state, "address")
 
 
 @srouter.message(SReg.photo)
@@ -306,13 +342,11 @@ async def reg_photo(m: Message, state: FSMContext):
             return await m.answer(tr(lang, "photo_bad"))
         with SessionLocal() as db:
             st = get_student(db, m.from_user.id)
+            if ic.locked(st) and st.photo:
+                return await _advance(m, state, "photo")
             try:
                 name = profiles.save_photo("student", st.id, data, st.photo)
             except ValueError:
                 return await m.answer(tr(lang, "photo_bad"))
         _save(m.from_user.id, photo=name)
-    await state.clear()
-    with SessionLocal() as db:
-        st = get_student(db, m.from_user.id)
-        text, kb = profile_text(db, st), smenu(st.lang, st)
-    await m.answer(tr(lang, "reg_done") + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
+    await _advance(m, state, "photo")

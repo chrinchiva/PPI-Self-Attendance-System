@@ -1,8 +1,8 @@
 """Database models. All datetimes are stored as naive local time (Asia/Phnom_Penh)."""
 from datetime import datetime, date, time
 from sqlalchemy import (String, Integer, BigInteger, Float, Boolean, Date, Time, DateTime, Text,
-                        ForeignKey, UniqueConstraint)
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+                        ForeignKey, UniqueConstraint, event, inspect, select)
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
 from .db import Base
 
 
@@ -288,7 +288,9 @@ class InfoFix(Base):
     person_id: Mapped[int] = mapped_column(Integer, index=True)
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime)
-    status: Mapped[str] = mapped_column(String(10), default="open")  # open | done
+    changes: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON {field: value}: apply on approval; None = free text
+    reply: Mapped[str | None] = mapped_column(String(300), nullable=True)  # why it was rejected
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | done | rejected | replaced
     done_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
     done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
@@ -318,3 +320,35 @@ class Outbox(Base):
     status: Mapped[str] = mapped_column(String(10), default="queued", index=True)  # queued | sent | failed
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+# "Verified" means the person confirmed exactly this data, so changing any of it clears the mark - whoever changes it
+# (dashboard, import, bot). Class / faculty moves are administrative and keep it.
+VERIFIED_FIELDS = {
+    Student: ("student_code", "name", "gender", "dob", "phone", "email", "address", "parent_name", "parent_phone"),
+    Teacher: ("teacher_code", "name", "name_km", "gender", "dob", "phone", "email", "position", "degree", "specialty",
+              "hire_date"),
+}
+
+
+@event.listens_for(Session, "before_flush")
+def _clear_verified(session, _ctx, _instances):
+    for o in list(session.dirty):
+        fields = VERIFIED_FIELDS.get(type(o))
+        if not fields or not o.verified_at:
+            continue
+        attrs = inspect(o).attrs
+        if attrs.verified_at.history.has_changes():  # being confirmed right now
+            continue
+        for k in fields:
+            h = attrs[k].history
+            if not h.has_changes():
+                continue
+            if h.deleted:
+                old = h.deleted[0]
+            else:  # old value was not loaded
+                with session.no_autoflush:
+                    old = session.scalar(select(getattr(type(o), k)).where(type(o).id == o.id))
+            if (old or None) != (h.added[0] or None):
+                o.verified_at = None
+                break

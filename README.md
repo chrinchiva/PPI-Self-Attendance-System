@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (98 tests)
+`python -m pytest -q`  (110 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -90,3 +90,5 @@ See `RELEASING.md` to build and publish versions.
 - **Weekend shift (Sat & Sun)**: classes can be *Weekend (Sat & Sun)*. They get their own sessions (5 by default, 07:30-16:30; edit, add or delete them in Settings -> Session times), their timetable shows only Saturday and Sunday, and the timetable/Excel import refuses weekday rows for them. Weekend sessions appear in Telegram only on Saturday and Sunday.
 - **Subjects**: sample Excel template, export (all or one department), import (same faculty + year + subject is updated, not duplicated), optional subject code and Khmer name, department chips with counts, search by name / Khmer name / code, move a subject to another department.
 - **One-file timetable import**: the timetable import also accepts sheets *Sessions* (times), *Teachers* (new people), *Classes* (faculty, year, group, shift) and *Subjects* in the same workbook, applied together with *Schedule* in one transaction (all-or-nothing). Joint classes (one teacher, same subject and room, several groups at once) are allowed. `tools/ppi_timetable_to_import.py` converts PPI's printed teacher timetables (Year 1 + Years 2-5) into such a file, with *Review* (automatic decisions) and *Conflicts* (rows to fix by hand) sheets.
+- **Student import for all classes** (Classes page): one Excel file with a sheet per active class. Download the empty template or the current data, fill it in and import it in one go.
+- **Student change requests**: after registration (or once verified) students cannot overwrite their information. In the bot, *My profile -> Request a change* sends one new value (gender, date of birth, phone, parent, address, email, photo); an admin approves or rejects it in Verify Info -> Corrections and the student is told. ID, name and class are admin-only. Changing any verified information, by anyone, removes the *Verified* mark (class moves and photos do not).
