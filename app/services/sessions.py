@@ -3,11 +3,46 @@ from datetime import datetime, date, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..config import config
-from ..models import SessionSlot, TimetableEntry, Holiday, CalendarEvent, TeacherAttendance
+from ..models import SessionSlot, TimetableEntry, Holiday, CalendarEvent, TeacherAttendance, Setting
 
-# (shift, first start, count). Each session is 90 min. Morning start is an ASSUMPTION (edit in Settings).
+# (shift, first start, count). Each session is 90 min. PPI 2026-2027 starts at 07:30 - set in Settings or by the timetable import.
 DEFAULT_SHIFTS = [("morning", time(7, 0), 3), ("afternoon", time(14, 0), 2), ("evening", time(17, 30), 2)]
 SESSION_MIN = 90
+# class shifts; "weekend" classes study Saturday + Sunday only, with their own sessions
+SHIFTS = {"morning": ("Morning", "ពេលព្រឹក"), "afternoon": ("Afternoon", "ពេលរសៀល"), "evening": ("Evening", "ពេលល្ងាច"),
+          "weekend": ("Weekend (Sat & Sun)", "ចុងសប្តាហ៍ (សៅរ៍ និងអាទិត្យ)")}
+WEEKEND_DAYS = (5, 6)
+WEEKEND_DEFAULT = [(time(7, 30), time(9, 0)), (time(9, 0), time(10, 30)), (time(10, 30), time(12, 0)),
+                   (time(14, 0), time(15, 30)), (time(15, 30), time(17, 0))]
+
+
+def ensure_weekend_slots(db: Session) -> int:
+    """One-time: add default weekend sessions (edit/delete them in Settings > Session times)."""
+    if db.get(Setting, "migr_weekend_slots"):
+        return 0
+    n = 0
+    if not db.scalar(select(SessionSlot).where(SessionSlot.shift == "weekend").limit(1)):
+        for i, (a, b) in enumerate(WEEKEND_DEFAULT, 1):
+            db.add(SessionSlot(shift="weekend", number=i, start=a, end=b))
+            n += 1
+    db.add(Setting(key="migr_weekend_slots", value="1"))
+    db.commit()
+    return n
+
+
+def class_days(shift: str | None) -> list[int]:
+    return list(WEEKEND_DAYS) if shift == "weekend" else list(range(7))
+
+
+def weekend_problem(class_shift: str | None, slot_shift: str | None, weekday: int) -> str | None:
+    """Weekend classes / sessions belong on Saturday or Sunday."""
+    if weekday in WEEKEND_DAYS:
+        return None
+    if class_shift == "weekend":
+        return "weekend class: only Saturday or Sunday"
+    if slot_shift == "weekend":
+        return "weekend sessions are only for Saturday or Sunday"
+    return None
 
 
 def now_local() -> datetime:
@@ -77,6 +112,8 @@ def todays_entries(db: Session, teacher_id: int, day: date):
 def current_slot(db: Session, now: datetime, early_min: int = 15) -> SessionSlot | None:
     """Slot that is running now (or starts within early_min minutes)."""
     for s in db.scalars(select(SessionSlot).order_by(SessionSlot.start)):
+        if s.shift == "weekend" and now.weekday() not in WEEKEND_DAYS:
+            continue
         st, en = slot_bounds(s, now.date())
         if st - timedelta(minutes=early_min) <= now < en:
             return s

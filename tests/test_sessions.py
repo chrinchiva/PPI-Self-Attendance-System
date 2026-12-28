@@ -5,8 +5,9 @@ from app.services import sessions as ss
 
 
 def test_default_slots_7_sessions_90min(db):
-    slots = list(db.scalars(select(SessionSlot).order_by(SessionSlot.start)))
+    slots = list(db.scalars(select(SessionSlot).where(SessionSlot.shift != "weekend").order_by(SessionSlot.start)))
     assert len(slots) == 7
+    assert len(list(db.scalars(select(SessionSlot).where(SessionSlot.shift == "weekend")))) == 5
     times = [(s.start.strftime("%H:%M"), s.end.strftime("%H:%M")) for s in slots]
     assert times == [("07:00", "08:30"), ("08:30", "10:00"), ("10:00", "11:30"),
                      ("14:00", "15:30"), ("15:30", "17:00"), ("17:30", "19:00"), ("19:00", "20:30")]

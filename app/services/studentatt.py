@@ -27,7 +27,7 @@ def open_marks(db: Session, ta: TeacherAttendance, by: str, now: datetime | None
     now = now or ss.now_local()
     default = "absent" if cfgs.get_rules(db).student_default_absent else "present"
     have = {m.student_id: m for m in db.scalars(select(StudentAttendance).where(StudentAttendance.ta_id == ta.id))}
-    for st in db.scalars(select(Student).where(Student.class_id == ta.class_id).order_by(Student.student_code)):
+    for st in db.scalars(select(Student).where(Student.class_id == ta.class_id, Student.status == "active").order_by(Student.student_code)):
         if st.id not in have:
             m = StudentAttendance(ta_id=ta.id, student_id=st.id, day=ta.day, class_id=ta.class_id,
                                   status=default, updated_at=now, updated_by=by)

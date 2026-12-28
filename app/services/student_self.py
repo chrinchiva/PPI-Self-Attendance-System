@@ -32,6 +32,8 @@ def link(db: Session, payload: str, tg_id: int) -> tuple[str, Student | None]:
     st = db.scalar(select(Student).where(Student.invite_token == payload))
     if not st:
         return "invite_bad", None
+    if st.status != "active":
+        return "stu_left", None
     if telegram_in_use(db, tg_id):
         return "invite_taken", None
     st.telegram_id, st.invite_token = tg_id, None
@@ -56,6 +58,8 @@ def open_session_for(db: Session, st: Student, now: datetime | None = None) -> T
 def check_in(db: Session, st: Student, *, lat: float, lng: float, accuracy: float | None = None,
              sent_at: datetime | None = None, forwarded: bool = False, now: datetime | None = None) -> Result:
     now = now or ss.now_local()
+    if st.status != "active":
+        return Result(False, "stu_left")
     rules = cfgs.get_rules(db)
     reject, flags = _validate_location(lat, lng, accuracy, sent_at, forwarded, now, rules)
     if reject:

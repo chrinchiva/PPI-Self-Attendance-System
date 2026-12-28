@@ -43,7 +43,7 @@ class IsStudent(Filter):
 
 def smenu(lang: str, st: Student | None = None) -> ReplyKeyboardMarkup:
     b = lambda k: KeyboardButton(text=tr(lang, k))
-    rows = [[b("sb_checkin")], [b("sb_att"), b("sb_schedule")], [b("sb_profile"), b("sb_lang")]]
+    rows = [[b("sb_checkin")], [b("sb_att"), b("sb_schedule")], [b("sb_profile"), b("sb_lang")], [b("b_events")]]
     if st is not None and profiles.student_missing(st):
         rows.insert(1, [b("sb_register")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
@@ -85,6 +85,8 @@ async def student_start(m: Message, state: FSMContext):
 async def ask_checkin(m: Message, state: FSMContext):
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
+        if st.status != "active":
+            return await m.answer(tr(st.lang, "stu_left"))
         ta = ssf.open_session_for(db, st)
         if not ta:
             return await m.answer(tr(st.lang, "no_session"))

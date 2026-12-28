@@ -14,3 +14,10 @@ def db():
     seed(s)
     yield s
     s.close()
+
+
+@pytest.fixture(autouse=True)
+def _backups_to_tmp(tmp_path, monkeypatch):
+    """Tests never write backup zips into the real data/backups folder."""
+    from app.services import backup
+    monkeypatch.setattr(backup, "BACKUP_DIR", str(tmp_path / "backups"))

@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (82 tests)
+`python -m pytest -q`  (98 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -80,3 +80,13 @@ See `RELEASING.md` to build and publish versions.
 ## v3.4.1 - First-use guide, Test mode
 - **First-use guide** (📘): opens after the first login (also once after upgrading) and walks through 14 steps in Khmer + English: password, Telegram bot, campus, sessions, rules, test mode, academic calendar, remove demo data, classes/subjects, teachers + admins, students + QR cards, timetable + schedule check, daily report + backup. Steps tick green by themselves when done; a top-bar chip brings you back. Run it again: Settings -> About & Updates -> *Run the first-use guide again*.
 - **Test mode** (Settings -> 🧪 Test mode, or Telegram admin settings): for 1 h - 3 days every teacher can start any session at any time (no timetable needed, holidays and the 30-min limit ignored, repeatable), optionally from outside the campus. Test records are marked 🧪, never counted in reports or the daily report, late/missed alerts are paused, and *Delete all test records* cleans up. It switches itself off.
+
+## v3.5 - Teacher import, new year / semester, verify info, news & events
+- **Teacher import from Excel** (Teachers -> *Import teachers from Excel*): new IDs are added, existing IDs updated, empty cells never erase; missing faculties/units can be created. Template and current-data export included. `tools/staff_masterlist_to_import.py` converts the HR staff master list.
+- **New academic year / semester** (Classes -> *New year / semester*): per class *Promote* (new class one year up gets the active students, old class archived with its term label), *Graduate*, *Archive* or *Keep*. A **placement sheet** (Excel) moves students who repeat or change class and marks drop-outs; on a class page tick students -> *Move to…* / *Mark dropped out*. Attendance history always stays with the class of that day; a backup is made before each step. Dropped / graduated students are left out of rosters, QR cards, self check-in and announcements.
+- **Verify information** (🪪 Verify Info): the bot sends each person their own stored data with *✅ Correct* / *✏️ Something is wrong*; corrections are listed for the admin (and sent to admins in Telegram). Ask everyone, one faculty, one class, or one person from their page. *Relink Telegram* on the person's page for a lost phone / new account.
+- **News & events** (📢): send an announcement to everyone, teachers, students, heads, a faculty or a class, optionally with a date added to the academic calendar (*📢 Announce* button on each calendar event). Teachers and students see upcoming events and recent news with **📅 Events & news** in the bot. Messages are queued and sent by the bot (~20/s); delivery counts and blocked users are shown.
+- Search also finds Khmer names, email, parent name and shows Telegram / verified / dropped status.
+- **Weekend shift (Sat & Sun)**: classes can be *Weekend (Sat & Sun)*. They get their own sessions (5 by default, 07:30-16:30; edit, add or delete them in Settings -> Session times), their timetable shows only Saturday and Sunday, and the timetable/Excel import refuses weekday rows for them. Weekend sessions appear in Telegram only on Saturday and Sunday.
+- **Subjects**: sample Excel template, export (all or one department), import (same faculty + year + subject is updated, not duplicated), optional subject code and Khmer name, department chips with counts, search by name / Khmer name / code, move a subject to another department.
+- **One-file timetable import**: the timetable import also accepts sheets *Sessions* (times), *Teachers* (new people), *Classes* (faculty, year, group, shift) and *Subjects* in the same workbook, applied together with *Schedule* in one transaction (all-or-nothing). Joint classes (one teacher, same subject and room, several groups at once) are allowed. `tools/ppi_timetable_to_import.py` converts PPI's printed teacher timetables (Year 1 + Years 2-5) into such a file, with *Review* (automatic decisions) and *Conflicts* (rows to fix by hand) sheets.

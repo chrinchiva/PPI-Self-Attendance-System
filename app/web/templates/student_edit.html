@@ -2,6 +2,7 @@
 {% if missing %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Registration incomplete - missing: <b>{{ missing|join(', ') }}</b>.
 {% if s.telegram_id %}The student can finish it in Telegram (📝 Complete registration), or fill it in here.{% else %}The student has not scanned their QR card yet.{% endif %}</div>
 {% elif s.registered_at %}<div class="card" style="border-left:4px solid var(--ok);margin-bottom:1rem">Registration complete ({{ s.registered_at.strftime('%Y-%m-%d') }}).</div>{% endif %}
+{% set verify_who = 'student:' ~ s.id %}{% set vp = s %}{% include "_verify_card.html" %}
 <div class="grid g2" style="align-items:start">
 <form method="post" class="card grid">
 <h2>Student information</h2>
@@ -15,6 +16,7 @@
 <label class="f">Email<input type="email" class="inp" name="email" value="{{ s.email or '' }}"></label>
 <label class="f">Address<input class="inp" name="address" value="{{ s.address or '' }}"></label>
 <label class="f">Class (move the student to another class)<select name="class_id" class="inp">{% for c in classes %}<option value="{{ c.id }}" {{ 'selected' if c.id==s.class_id }}>{{ class_label(c) }}</option>{% endfor %}</select></label>
+<label class="f">Status<select name="status" class="inp">{% for x in statuses %}<option value="{{ x }}" {{ 'selected' if x==s.status }}>{{ {'active':'Active (studying)','dropped':'Dropped out','graduated':'Graduated'}[x] }}</option>{% endfor %}</select>{% if s.left_on %}<small>since {{ s.left_on.strftime('%d/%m/%Y') }}</small>{% endif %}</label>
 <div class="row"><label class="f">Bot language<select name="lang" class="inp"><option value="km" {{ 'selected' if s.lang=='km' }}>ខ្មែរ</option><option value="en" {{ 'selected' if s.lang=='en' }}>English</option></select></label></div>
 <label class="f">Note<textarea class="inp" name="note" rows="2">{{ s.note or '' }}</textarea></label>
 <div class="row"><button class="btn">Save</button><a class="btn s" href="/classes/{{ s.class_id }}">Back</a><span class="sp"></span><a class="btn d" href="/delete/student/{{ s.id }}">Delete student</a></div>

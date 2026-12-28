@@ -9,3 +9,4 @@ dist/
 dist-installer/
 app/_build.py
 .pytest_cache/
+Documents/

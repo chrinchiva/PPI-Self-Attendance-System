@@ -103,6 +103,7 @@ T["en"].update({
   "stu_menu": "Student menu",
   "sb_checkin": "📍 Check in to class", "sb_att": "📊 My attendance", "sb_lang": "🌐 Language",
   "no_session": "No session of your class is open right now. Ask your teacher to start teaching first.",
+  "stu_left": "ℹ️ You are no longer an active student (dropped out or graduated). Check-in is closed. Ask the admin if this is a mistake.",
   "sc_ask": "📍 {label}\nSend your CURRENT location to check in (or Cancel).",
   "sc_ok": "✅ Checked in ({status}) at {t}. Distance {d} m.",
   "sc_already": "You are already checked in for this class.",
@@ -116,6 +117,7 @@ T["km"].update({
   "stu_menu": "ម៉ឺនុយសិស្ស",
   "sb_checkin": "📍 ចុះវត្តមានថ្នាក់", "sb_att": "📊 វត្តមានរបស់ខ្ញុំ", "sb_lang": "🌐 ភាសា",
   "no_session": "ពេលនេះគ្មានម៉ោងបង្រៀនរបស់ថ្នាក់អ្នកទេ។ សូមឱ្យគ្រូចាប់ផ្តើមបង្រៀនជាមុន។",
+  "stu_left": "ℹ️ អ្នកលែងជាសិស្សសកម្មហើយ (បោះបង់ការសិក្សា ឬបញ្ចប់ការសិក្សា)។ មិនអាចចុះវត្តមានបានទេ។ សូមទាក់ទងអ្នកគ្រប់គ្រង ប្រសិនបើមានកំហុស។",
   "sc_ask": "📍 {label}\nសូមផ្ញើទីតាំងបច្ចុប្បន្នដើម្បីចុះវត្តមាន (ឬបោះបង់)។",
   "sc_ok": "✅ បានចុះវត្តមាន ({status}) ម៉ោង {t}។ ចម្ងាយ {d} ម។",
   "sc_already": "អ្នកបានចុះវត្តមានថ្នាក់នេះរួចហើយ។",
@@ -179,6 +181,27 @@ T["km"].update({
   "boss_late": "🕒 {name} ចុះវត្តមានយឺត {m} នាទី៖ {label}",
   "test_rec": "🧪 TEST MODE - នេះជាកំណត់ត្រាសាកល្បង៖ មិនរាប់ក្នុងរបាយការណ៍ទេ ហើយអ្នកគ្រប់គ្រងអាចលុបបាន។",
   "boss_too_late": "⛔ {name} ព្យាយាមចុះវត្តមានយឺត {m} នាទី (កំណត់ {max}) - ត្រូវបានបិទ៖ {label}",
+})
+
+
+# ---- v3.5 outreach: verify information, events / announcements ----
+T["en"].update({
+  "b_events": "📅 Events & news",
+  "ev_head": "📅 <b>Upcoming school events</b>", "ev_none": "No events in the next 60 days.",
+  "ann_head": "📢 <b>Recent announcements</b>",
+  "vf_thanks": "✅ Thank you! Your information is confirmed.",
+  "vf_ask_fix": "✏️ Please type what is wrong and the correct information (e.g. \"Phone: 012 345 678\"). The admin will fix it.",
+  "vf_fix_ok": "📝 Thank you. Your correction was sent to the admin.",
+  "vf_not_you": "This message is not for this Telegram account.",
+})
+T["km"].update({
+  "b_events": "📅 ព្រឹត្តិការណ៍ និងព័ត៌មាន",
+  "ev_head": "📅 <b>ព្រឹត្តិការណ៍សាលាខាងមុខ</b>", "ev_none": "គ្មានព្រឹត្តិការណ៍ក្នុង ៦០ ថ្ងៃខាងមុខទេ។",
+  "ann_head": "📢 <b>សេចក្តីជូនដំណឹងថ្មីៗ</b>",
+  "vf_thanks": "✅ សូមអរគុណ! ព័ត៌មានរបស់អ្នកត្រូវបានបញ្ជាក់។",
+  "vf_ask_fix": "✏️ សូមសរសេរអ្វីដែលខុស និងព័ត៌មានត្រឹមត្រូវ (ឧ. \"ទូរស័ព្ទ៖ 012 345 678\")។ អ្នកគ្រប់គ្រងនឹងកែតម្រូវ។",
+  "vf_fix_ok": "📝 សូមអរគុណ។ ការកែតម្រូវរបស់អ្នកត្រូវបានផ្ញើទៅអ្នកគ្រប់គ្រង។",
+  "vf_not_you": "សារនេះមិនមែនសម្រាប់គណនី Telegram នេះទេ។",
 })
 
 

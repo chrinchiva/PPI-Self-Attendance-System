@@ -95,7 +95,7 @@ def test_same_coords_flag(db):
     t, slot, c, s = _setup(db)
     att.check_in(db, t, **kw(slot, c, s))
     att.check_out(db, t, lat=LAT, lng=LNG, now=NOW + timedelta(minutes=80), sent_at=NOW + timedelta(minutes=80))
-    slot2 = db.scalars(select(SessionSlot).order_by(SessionSlot.start)).all()[1]
+    slot2 = db.scalars(select(SessionSlot).where(SessionSlot.shift != "weekend").order_by(SessionSlot.start)).all()[1]
     n = datetime(2026, 12, 10, 8, 35)
     r = att.check_in(db, t, **kw(slot2, c, s, now=n, sent_at=n))
     assert "same_coords" in r.record.flags

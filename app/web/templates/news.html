@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}📢 News & events{% endblock %}{% block body %}
+{% if not bot.online %}<div class="card" style="margin-bottom:1rem;border-left:4px solid var(--warn)">The bot is offline: messages wait in the queue and go out when it is back.</div>{% endif %}
+<form method="post" action="/news" class="card grid" style="margin-bottom:1rem" data-confirm="Send this announcement now?">
+<h2>New announcement</h2>
+<label class="f">Title<input class="inp" name="title" value="{{ pre.title }}" maxlength="150" required placeholder="e.g. Khmer New Year holiday / Graduation ceremony / Exam timetable"></label>
+<label class="f">Message<textarea class="inp" name="body" rows="5" maxlength="3500" placeholder="Details: date, time, place, what to bring…">{{ pre.body }}</textarea></label>
+<div class="row"><label class="f">Send to<select name="audience" class="inp">
+<option value="all">Everyone (teachers + students)</option><option value="teachers">All teachers</option><option value="students">All students</option><option value="heads">Heads and admins</option>
+<optgroup label="Faculty / unit (teachers + students)">{% for f in faculties %}<option value="faculty:{{ f.id }}">{{ f.name_en }}</option>{% endfor %}</optgroup>
+<optgroup label="Teachers of one faculty / unit">{% for f in faculties %}<option value="tfaculty:{{ f.id }}">Teachers · {{ f.name_en }}</option>{% endfor %}</optgroup>
+<optgroup label="One class">{% for c in classes %}<option value="class:{{ c.id }}">{{ class_label(c) }}</option>{% endfor %}</optgroup></select></label>
+<label class="f">Event date (optional)<input type="date" class="inp" name="event_day" value="{{ pre.day }}"></label>
+<label style="align-self:end"><input type="checkbox" name="add_calendar" value="1" {{ '' if pre.day else 'checked' }}> also add to the Academic Calendar (shown in 📅 Events)</label></div>
+<div class="row"><button class="btn">📢 Send through the bot</button><small style="color:var(--muted)">Only people who linked Telegram receive it. Students who dropped out or graduated are skipped.</small></div></form>
+<div class="card scroll"><h2>Sent</h2><table class="tbl"><thead><tr><th>When</th><th>Title</th><th>To</th><th>Delivery</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.a.created_at.strftime('%d/%m/%Y %H:%M') }}<br><small>{{ r.a.created_by }}</small></td><td><b>{{ r.a.title }}</b>{% if r.a.event_day %} <span class="badge b-info">📅 {{ r.a.event_day.strftime('%d/%m/%Y') }}</span>{% endif %}<br><small>{{ r.a.body[:140] }}</small></td>
+<td>{{ r.who }}</td><td>{{ r.sent }}/{{ r.a.recipients }} sent{% if r.queued %} · {{ r.queued }} waiting{% endif %}{% if r.failed %} · <span style="color:var(--danger)">{{ r.failed }} failed</span>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="empty">No announcements yet.</td></tr>{% endfor %}</tbody></table></div>
+<p><small>Teachers and students can also open <b>📅 Events & news</b> in the bot to see upcoming calendar events and recent announcements.</small></p>{% endblock %}

@@ -67,7 +67,7 @@ def menu_kb(lang: str) -> ReplyKeyboardMarkup:
     b = lambda k: KeyboardButton(text=tr(lang, k))
     return ReplyKeyboardMarkup(keyboard=[[b("b_classes")], [b("b_start"), b("b_end")], [b("b_sa"), b("b_leave")],
                                          [b("b_schedule"), b("b_profile")], [b("b_today"), b("b_history")],
-                                         [b("b_settings")]], resize_keyboard=True)
+                                         [b("b_events"), b("b_settings")]], resize_keyboard=True)
 
 
 def loc_kb(lang: str) -> ReplyKeyboardMarkup:
@@ -272,7 +272,9 @@ async def start_teaching(m: Message):
             return
         if ss.todays_entries(db, t.id, ss.now_local().date()) and not testmode.active(db):
             return await send_today(m, t, db)
-        rows = [[btn(s.label, f"slot:{s.id}")] for s in db.scalars(select(SessionSlot).order_by(SessionSlot.start))]
+        wkend = ss.now_local().weekday() in ss.WEEKEND_DAYS
+        rows = [[btn(s.label, f"slot:{s.id}")] for s in db.scalars(select(SessionSlot).order_by(SessionSlot.start))
+                if wkend or s.shift != "weekend"]  # weekend sessions only on Sat/Sun
         if not rows:
             return await m.answer(tr(t.lang, "no_sessions"))
         rows.append([btn(tr(t.lang, "b_close"), "x")])
@@ -286,7 +288,7 @@ async def pick_class(c: CallbackQuery):
         t = get_teacher(db, c.from_user.id)
         if not t:
             return await c.answer("/start", show_alert=True)
-        q = select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)
+        q = select(ClassGroup).where(ClassGroup.active.is_(True)).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)
         mine = db.scalars(q.where(ClassGroup.faculty_id == t.faculty_id)).all()
         if not mine and testmode.active(db):  # testing before the faculty's classes exist: offer every class
             mine = db.scalars(q).all()
@@ -722,7 +724,7 @@ async def my_schedule(m: Message):
 def _teacher_profile(t: Teacher) -> str:
     import html
     e = lambda v: html.escape(str(v)) if v else "—"
-    return tr(t.lang, "prof_t", name=e(t.name), code=e(t.teacher_code), fac=e(t.faculty.name_en), role=e(t.role),
+    return tr(t.lang, "prof_t", name=e(t.name + (f" · {t.name_km}" if t.name_km else "")), code=e(t.teacher_code), fac=e(t.faculty.name_en), role=e(t.role),
               phone=e(t.phone), email=e(t.email), pos=e(t.position), deg=e(t.degree), spec=e(t.specialty))
 
 
@@ -989,6 +991,8 @@ async def run(handle_signals: bool = True):
     with SessionLocal() as db:
         cfgs.set_text(db, "bot_username", me.username or "")
     dp = Dispatcher()
+    from .outreach_bot import orouter, flush_outbox
+    dp.include_router(orouter)  # verify buttons + correction text first (works for teachers and students)
     dp.include_router(srouter)  # students first (their /start + location handlers must win)
     dp.include_router(router)
     dp.errors.register(on_error)
@@ -997,6 +1001,7 @@ async def run(handle_signals: bool = True):
     sched.add_job(heartbeat, "interval", seconds=20, max_instances=1, coalesce=True)
     sched.add_job(tick, "interval", seconds=60, args=[bot], max_instances=1, coalesce=True)
     sched.add_job(nightly_backup, "cron", hour=2, minute=0)
+    sched.add_job(flush_outbox, "interval", seconds=5, args=[bot], max_instances=1, coalesce=True)
     sched.start()
     log.info("Bot @%s started", me.username)
     await dp.start_polling(bot, handle_signals=handle_signals)

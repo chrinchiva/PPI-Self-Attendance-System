@@ -1,0 +1,10 @@
+<div class="card row" style="margin-bottom:1rem;gap:.6rem">
+<div><b>Telegram</b><br>{% if vp.telegram_id %}<span class="badge b-ok">Linked</span>{% else %}<span class="badge b-mute">Not linked</span>{% endif %}</div>
+<div><b>Information</b><br>{% if vp.verified_at %}<span class="badge b-ok">✅ Verified {{ vp.verified_at.strftime('%d/%m/%Y') }}</span>{% elif vp.verify_asked_at %}<span class="badge b-warn">Asked {{ vp.verify_asked_at.strftime('%d/%m/%Y') }} - no answer yet</span>{% else %}<span class="badge b-mute">Not verified</span>{% endif %}</div>
+<span class="sp"></span>
+{% if vp.telegram_id %}<form method="post" action="/verify/ask"><input type="hidden" name="who" value="{{ verify_who }}"><input type="hidden" name="all_again" value="1"><input type="hidden" name="back" value="{{ request.url.path }}">
+<button class="btn s sm" title="The bot sends their information with ✅ Correct / ✏️ Something is wrong">🪪 Send info to verify</button></form>{% endif %}
+{% if verify_who.startswith('teacher') %}<form method="post" action="/teachers/{{ vp.id }}/status" data-confirm="Unlink this Telegram account and make a new invite link? (lost phone / new account)">
+<button name="action" value="unlink" class="btn s sm" {{ '' if vp.telegram_id else 'disabled' }}>↻ Relink Telegram</button></form>
+{% else %}<form method="post" action="/students/{{ vp.id }}/qr/reset" data-confirm="Unlink this student's Telegram and make a new QR card?"><button class="btn s sm">↻ Relink Telegram (new QR)</button></form>{% endif %}
+</div>

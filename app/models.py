@@ -19,6 +19,9 @@ class Teacher(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     teacher_code: Mapped[str] = mapped_column(String(30), unique=True)
     name: Mapped[str] = mapped_column(String(120))
+    name_km: Mapped[str | None] = mapped_column(String(120), nullable=True)  # name in Khmer (v3.5)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # confirmed own info in Telegram
+    verify_asked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30))
     faculty_id: Mapped[int] = mapped_column(ForeignKey("faculties.id"))
     telegram_id: Mapped[int | None] = mapped_column(Integer, unique=True, nullable=True)
@@ -48,6 +51,9 @@ class ClassGroup(Base):
     name: Mapped[str] = mapped_column(String(80))  # e.g. "Group A"
     shift: Mapped[str] = mapped_column(String(10), default="morning")
     year: Mapped[int] = mapped_column(Integer, default=1)  # study year 1..6
+    # new year / semester: old classes are archived (kept for history), never deleted
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    term: Mapped[str | None] = mapped_column(String(20), nullable=True)  # e.g. "2025-2026"
     faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
 
 
@@ -57,6 +63,8 @@ class Subject(Base):
     faculty_id: Mapped[int] = mapped_column(ForeignKey("faculties.id"))
     name: Mapped[str] = mapped_column(String(120))
     year: Mapped[int] = mapped_column(Integer, default=0)  # 0 = all years
+    code: Mapped[str | None] = mapped_column(String(30), nullable=True)  # e.g. EE101
+    name_km: Mapped[str | None] = mapped_column(String(150), nullable=True)
     faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
 
 
@@ -185,6 +193,10 @@ class Student(Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     photo: Mapped[str | None] = mapped_column(String(80), nullable=True)
     registered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # profile completed in Telegram
+    status: Mapped[str] = mapped_column(String(12), default="active")  # active | dropped | graduated
+    left_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # day the student dropped out / graduated
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # confirmed own info in Telegram
+    verify_asked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     klass: Mapped[ClassGroup] = relationship(foreign_keys=[class_id])
 
 
@@ -266,3 +278,43 @@ class CalendarEvent(Base):
     end: Mapped[date] = mapped_column(Date)
     faculty_id: Mapped[int | None] = mapped_column(ForeignKey("faculties.id"), nullable=True)  # None = whole institute
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class InfoFix(Base):
+    """A teacher/student said their stored information is wrong (from the Telegram verify message)."""
+    __tablename__ = "info_fixes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # teacher | student
+    person_id: Mapped[int] = mapped_column(Integer, index=True)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(10), default="open")  # open | done
+    done_by: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class Announcement(Base):
+    """School news / event sent through the bot."""
+    __tablename__ = "announcements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(150))
+    body: Mapped[str] = mapped_column(Text, default="")
+    audience: Mapped[str] = mapped_column(String(30))  # all | teachers | students | faculty:<id> | class:<id> | heads
+    event_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    created_by: Mapped[str] = mapped_column(String(40), default="")
+    recipients: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Outbox(Base):
+    """Messages waiting for the bot process to send (so the web page never blocks on Telegram)."""
+    __tablename__ = "outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    text: Mapped[str] = mapped_column(Text)
+    markup: Mapped[str | None] = mapped_column(Text, nullable=True)  # inline keyboard as JSON
+    ref: Mapped[str] = mapped_column(String(30), default="", index=True)  # ann:<id> | verify | fix
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    status: Mapped[str] = mapped_column(String(10), default="queued", index=True)  # queued | sent | failed
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    error: Mapped[str | None] = mapped_column(String(200), nullable=True)

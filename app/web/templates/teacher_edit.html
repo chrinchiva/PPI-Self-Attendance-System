@@ -1,9 +1,11 @@
 {% extends "base.html" %}{% from "_ui.html" import week_table, avatar, badge %}{% block h1 %}{{ t.name }} · {{ t.teacher_code }}{% endblock %}{% block body %}
+{% set verify_who = 'teacher:' ~ t.id %}{% set vp = t %}{% include "_verify_card.html" %}
 <div class="grid g2" style="align-items:start">
 <form method="post" class="card grid">
 <h2>Teacher information</h2>
 <div class="row"><label class="f">Teacher ID<input class="inp" name="teacher_code" value="{{ t.teacher_code }}" required></label>
-<label class="f" style="flex:1">Full name<input class="inp" name="name" value="{{ t.name }}" required></label></div>
+<label class="f" style="flex:1">Full name (Latin)<input class="inp" name="name" value="{{ t.name }}" required></label></div>
+<label class="f">Name in Khmer<input class="inp" name="name_km" value="{{ t.name_km or '' }}"></label>
 <div class="row"><label class="f">Gender<select name="gender" class="inp"><option value="">-</option>{% for k,v in GENDERS.items() %}<option value="{{ k }}" {{ 'selected' if k==t.gender }}>{{ v[0] }} / {{ v[1] }}</option>{% endfor %}</select></label>
 <label class="f">Date of birth<input type="date" class="inp" name="dob" value="{{ t.dob or '' }}"></label>
 <label class="f">Hire date<input type="date" class="inp" name="hire_date" value="{{ t.hire_date or '' }}"></label></div>

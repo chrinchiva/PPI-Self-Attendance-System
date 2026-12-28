@@ -1,6 +1,12 @@
-{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}Schedule import{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}{{ what or 'Import' }}{% endblock %}{% block body %}
 <div class="card" style="border-left:4px solid {{ 'var(--ok)' if res.ok else 'var(--danger)' }}">
-{% if res.ok %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.skipped }} skipped (already existed or slot occupied)</h2>
+{% if res.ok and res.updated is defined %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.updated }} updated, {{ res.unchanged }} unchanged</h2>
+{% if res.faculties_created %}<p>New faculties / units created: <b>{{ res.faculties_created|join(', ') }}</b></p>{% endif %}
+{% if back == '/teachers' %}<p>Next: <a href="/teachers/invites.xlsx">export the invite links</a> and send each teacher their link.</p>{% endif %}
+{% elif res.ok %}<h2>{{ badge('ok','Imported') }} {{ res.added }} added, {{ res.skipped }} skipped (already existed or slot occupied)</h2>
+{% if res.classes_added is defined or res.sessions_set is defined %}<p>Also applied from the same file:
+{% if res.sessions_set is defined %}{{ res.sessions_set }} session times set · {% endif %}{% if res.teachers_added is defined %}{{ res.teachers_added }} teachers added · {% endif %}{% if res.classes_added is defined %}{{ res.classes_added }} classes added ({{ res.classes_updated }} shift updated) · {% endif %}{% if res.subjects_added is defined %}{{ res.subjects_added }} subjects added{% endif %}</p>
+<p>Next: <a href="/timetable/check">Schedule check</a> - every teacher and class, conflicts.</p>{% endif %}
 {% else %}<h2>{{ badge('rejected','Nothing imported') }} Fix these {{ res.errors|length }} problem(s) and upload again</h2>
 <ul>{% for e in res.errors[:200] %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
-<a class="btn" href="/timetable">Back to timetable</a></div>{% endblock %}
+<a class="btn" href="{{ back or '/timetable' }}">Back</a></div>{% endblock %}

@@ -56,13 +56,15 @@ def conflicts(db: Session) -> list[str]:
     slots = {s.id: s for s in db.scalars(select(SessionSlot))}
     T = {t.id: t for t in db.scalars(select(Teacher))}
     C = {c.id: c for c in db.scalars(select(ClassGroup))}
+    J = {j.id: j.name.strip().lower() for j in db.scalars(select(Subject))}
     seen_t, seen_c = {}, {}
     for e in db.scalars(select(TimetableEntry).order_by(TimetableEntry.id)):
         when = f"{DAYS_EN[e.weekday]} {slots[e.slot_id].label}" if e.slot_id in slots else DAYS_EN[e.weekday]
         k = (e.weekday, e.slot_id, e.teacher_id)
-        if k in seen_t and seen_t[k] != e.class_id:
+        tag = (J.get(e.subject_id), e.room) if e.room else ("#", e.id)  # joint class: same subject + same room is fine
+        if k in seen_t and seen_t[k][0] != e.class_id and seen_t[k][1] != tag:
             out.append(f"Teacher {T[e.teacher_id].name if e.teacher_id in T else e.teacher_id} has 2 classes on {when}")
-        seen_t.setdefault(k, e.class_id)
+        seen_t.setdefault(k, (e.class_id, tag))
         k = (e.weekday, e.slot_id, e.class_id)
         if k in seen_c:
             out.append(f"Class {C[e.class_id].name if e.class_id in C else e.class_id} has 2 sessions on {when}")

@@ -90,7 +90,9 @@ def bucket(d: date, group: str) -> str:
 
 
 def class_label(c: ClassGroup | None) -> str:
-    return f"{c.faculty.name_en} · Y{c.year} · {c.name}" if c else ""
+    if not c:
+        return ""
+    return f"{c.faculty.name_en} · Y{c.year} · {c.name}" + (f" ({c.term})" if c.term and not c.active else "")
 
 
 # ----------------------------------------------------------------- teacher report

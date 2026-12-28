@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}🎓 New academic year / semester{% endblock %}{% block body %}
+{% if res %}<div class="card" style="margin-bottom:1rem;border-left:4px solid {{ 'var(--ok)' if res.ok else 'var(--danger)' }}">
+{% if res.ok %}<h2>{{ badge('ok','Done') }} New year started</h2>
+<p>{{ res.promoted }} classes promoted ({{ res.students_moved }} students moved up) · {{ res.graduated_classes }} classes graduated ({{ res.students_graduated }} students) · {{ res.archived }} archived · {{ res.kept }} kept · {{ res.timetable_removed }} old timetable rows removed.</p>
+<p><b>Next:</b> step 2 below for students who repeat or change class, then <a href="/timetable">import the new timetable</a>.</p>
+{% else %}<h2>{{ badge('rejected','Nothing changed') }} Fix these {{ res.errors|length }} problem(s)</h2><ul>{% for e in res.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if backup_file %}<small>Backup made first: {{ backup_file }} (Settings → Backup)</small>{% endif %}</div>{% endif %}
+{% if pres %}<div class="card" style="margin-bottom:1rem;border-left:4px solid {{ 'var(--ok)' if pres.ok else 'var(--danger)' }}">
+{% if pres.ok %}<h2>{{ badge('ok','Applied') }} {{ pres.moved }} moved · {{ pres.dropped }} dropped · {{ pres.graduated }} graduated · {{ pres.reactivated }} active again · {{ pres.unchanged }} unchanged</h2>
+{% else %}<h2>{{ badge('rejected','Nothing applied') }} Fix these {{ pres.errors|length }} problem(s) and upload again</h2><ul>{% for e in pres.errors[:200] %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
+{% if backup_file %}<small>Backup made first: {{ backup_file }}</small>{% endif %}</div>{% endif %}
+
+<div class="card" style="margin-bottom:1rem"><h2>How it works</h2>
+<ul><li><b>Attendance history is never lost.</b> Every past record stays with the class the student was in on that day.</li>
+<li><b>New semester</b> (same classes): do step 2 for drop-outs and class changes, then import the new timetable with <i>replace</i> on the <a href="/timetable">Timetable</a> page. Skip step 1.</li>
+<li><b>New academic year</b>: step 1 → step 2 → new timetable. New first-year classes: add them on <a href="/classes">Classes</a> and import their students.</li>
+<li>A backup is made automatically before each step.</li></ul></div>
+
+<form method="post" action="/rollover/new-year" class="card" style="margin-bottom:1rem" data-confirm="Start the new academic year with these actions? (a backup is made first)">
+<h2>Step 1 · New academic year: what happens to each class?</h2>
+<p><small><b>Promote</b> = a new class one year up (same name and shift) gets all active students; the old class is archived. <b>Graduate</b> = final year: active students become graduated, class archived. <b>Archive</b> = class closes (must have no active students). <b>Keep</b> = no change.</small></p>
+<div class="row"><label class="f">Ending term (label for the archived classes)<input class="inp" name="old_term" value="{{ old_t }}"></label><label class="f">New term<input class="inp" name="new_term" value="{{ new_t }}"></label></div>
+<div class="scroll"><table class="tbl"><thead><tr><th>Class</th><th>Shift</th><th>Active students</th><th>Action</th></tr></thead><tbody>
+{% for x in rows %}<tr><td><a href="/classes/{{ x.c.id }}">{{ x.label }}</a></td><td>{{ x.c.shift }}</td><td>{{ x.n }}</td>
+<td><select name="act_{{ x.c.id }}" class="inp">{% for a,t in [('promote','Promote → Year '~(x.c.year+1)),('graduate','Graduate'),('keep','Keep'),('archive','Archive')] %}{% if not (a=='promote' and x.c.year>=6) %}<option value="{{ a }}" {{ 'selected' if a==x.suggest }}>{{ t }}</option>{% endif %}{% endfor %}</select></td></tr>
+{% else %}<tr><td colspan="4" class="empty">No active classes.</td></tr>{% endfor %}</tbody></table></div>
+<div class="row" style="margin-top:.8rem"><label><input type="checkbox" name="confirm" value="1"> I checked the actions above</label><button class="btn">Start new academic year</button></div></form>
+
+<div class="card" style="margin-bottom:1rem"><h2>Step 2 · Students who repeat, change class or left</h2>
+<ol><li><a class="btn s sm" href="/rollover/placement.xlsx">Download placement sheet</a> - every student of every active class.</li>
+<li>Fill <b>new_class</b> (pick from the list; empty = stays) and/or <b>new_status</b>: <i>dropped</i>, <i>graduated</i> or <i>active</i> (empty = unchanged).</li>
+<li>Upload it. One error = nothing is applied.</li></ol>
+<form method="post" action="/rollover/placement" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".xlsx" required><button class="btn">Upload placement sheet</button></form>
+<p><small>For a few students it is quicker on the class page: tick them, then <i>Move to …</i> or <i>Mark dropped out</i>.</small></p></div>
+<p><a href="/classes">← Classes</a></p>{% endblock %}

@@ -348,3 +348,54 @@ def test_web_guide_first_launch_and_test_mode(client):
     assert client.post("/setup/finish").status_code == 303
     client.get("/teachers"); assert "📘 Setup guide" not in client.get("/teachers").text
     assert client.post("/setup/restart").headers["location"] == "/setup?step=welcome"
+
+
+# ------------------------------------------------------------------ teacher import (v3.5)
+def _teacher_xlsx(rows):
+    from app.services.teacher_io import COLS
+    wb = Workbook(); ws = wb.active; ws.append(COLS)
+    for r in rows:
+        ws.append([r.get(c) for c in COLS])
+    buf = io.BytesIO(); wb.save(buf)
+    return buf.getvalue()
+
+
+def test_teacher_import_add_update_and_validate(db):
+    from app.services import teacher_io
+    from app.models import Faculty
+    data = _teacher_xlsx([
+        {"teacher_code": 1782000101, "name": "TAING YOEUN", "name_km": "តាំង យឿន", "faculty": "Leadership",
+         "faculty_km": "ថ្នាក់ដឹកនាំ", "role": "admin", "gender": "ប្រុស", "date_of_birth": datetime(1978, 9, 10),
+         "phone": "012 766 488", "hire_date": "01/10/2003"},
+        {"teacher_code": "T9001", "name": "SOK DARA", "faculty": "IT", "gender": "F"},
+    ])
+    res = teacher_io.import_workbook(db, data)
+    assert res["ok"] and res["added"] == 2 and res["faculties_created"] == ["Leadership"]
+    t = db.scalar(select(Teacher).where(Teacher.teacher_code == "1782000101"))
+    assert t.role == "admin" and t.gender == "male" and t.dob == date(1978, 9, 10) and t.hire_date == date(2003, 10, 1)
+    assert t.phone == "012766488" and t.name_km == "តាំង យឿន" and t.invite_token and t.faculty.name_km == "ថ្នាក់ដឹកនាំ"
+    # update: empty cells never erase, role unchanged when empty
+    res = teacher_io.import_workbook(db, _teacher_xlsx([{"teacher_code": "1782000101", "name": "TAING YOEUN",
+                                                         "faculty": "Leadership", "email": "a@b.org"}]))
+    t = db.scalar(select(Teacher).where(Teacher.teacher_code == "1782000101"))
+    assert res["updated"] == 1 and t.email == "a@b.org" and t.phone == "012766488" and t.role == "admin"
+    # all-or-nothing validation
+    n = len(db.scalars(select(Teacher)).all())
+    bad = teacher_io.import_workbook(db, _teacher_xlsx([
+        {"teacher_code": "X1", "name": "A", "faculty": "IT"}, {"teacher_code": "X1", "name": "B", "faculty": "IT"},
+        {"teacher_code": "X2", "name": "", "faculty": "IT", "role": "boss", "date_of_birth": "32/13/1990"}]))
+    assert not bad["ok"] and len(bad["errors"]) == 2 and len(db.scalars(select(Teacher)).all()) == n
+    off = teacher_io.import_workbook(db, _teacher_xlsx([{"teacher_code": "X3", "name": "C", "faculty": "Nowhere"}]),
+                                     create_faculties=False)
+    assert not off["ok"] and "unknown faculty" in off["errors"][0] and not db.scalar(select(Faculty).where(Faculty.name_en == "Nowhere"))
+    assert load_workbook(io.BytesIO(teacher_io.template(db, True))).worksheets[0].max_row >= 3
+
+
+def test_web_teacher_import(client):
+    data = _teacher_xlsx([{"teacher_code": "W1", "name": "WEB ONE", "faculty": "Marketing", "faculty_km": "ម៉ាឃីតធីង"}])
+    r = client.post("/teachers/import", data={"create_faculties": "1"}, files={"file": ("t.xlsx", data, "application/octet-stream")})
+    assert r.status_code == 200 and "1 added" in r.text and "Marketing" in r.text
+    assert client.get("/teachers/template.xlsx").content[:2] == b"PK"
+    assert client.get("/teachers/template.xlsx?data=1").content[:2] == b"PK"
+    assert "Import teachers from Excel" in client.get("/teachers").text
+    assert client.get("/search?q=WEB ON").status_code in (200, 303)

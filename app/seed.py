@@ -6,6 +6,7 @@ from .config import config
 from .db import SessionLocal, init_db
 from .models import Faculty, Teacher, ClassGroup, Subject, Campus, TimetableEntry, SessionSlot, Student, Setting
 from .services.sessions import seed_slots
+from .services import sessions as ss
 
 FACULTIES = [("Civil Engineering", "វិស្វកម្មសំណង់ស៊ីវិល"), ("Electricity", "អគ្គិសនី"),
              ("Electronic", "អេឡិចត្រូនិច"), ("IT", "ព័ត៌មានវិទ្យា"), ("Mechatronic", "មេកាត្រូនិច"),
@@ -50,6 +51,7 @@ def seed(db=None, demo: bool = True):
         backfill_invites(db)
         backfill_students(db)
         backfill_years(db)
+        ss.ensure_weekend_slots(db)
         if own:
             db.close()
         return
@@ -74,6 +76,7 @@ def seed(db=None, demo: bool = True):
                     db.add(TimetableEntry(weekday=wd, slot_id=slots[(j - 1) % len(slots)].id,
                                           class_id=cls.id, subject_id=sub.id, teacher_id=t.id))
     db.commit()
+    ss.ensure_weekend_slots(db)
     if own:
         db.close()
 
