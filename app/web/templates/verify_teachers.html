@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_ui.html" import avatar %}{% block h1 %}👩‍🏫 Teachers: edit & verify{% endblock %}{% block body %}
+<div class="card row" style="margin-bottom:1rem;border-left:4px solid var({{ '--ok' if open else '--danger' }})">
+<div><b>{% if open %}🟢 Open: teachers can edit{% else %}🔒 Closed: teachers cannot edit{% endif %}</b><br>
+<small>{% if open %}Teachers you have not verified can change their name, information and classes in Telegram (👤 My profile).{% else %}No teacher can change their information or classes. Only admins can.{% endif %}</small></div><span class="sp"></span>
+<form method="post" action="/verify/teachers/switch" class="row">{% if open %}<button class="btn d" name="open" value="">🔒 Close editing</button>
+{% else %}<label><input type="checkbox" name="tell" value="1"> also tell the teachers on Telegram</label><button class="btn ok" name="open" value="1">🟢 Allow editing</button>{% endif %}</form></div>
+<div class="card" style="margin-bottom:1rem"><form method="get" class="row"><label class="f">Department<select name="faculty" class="inp" onchange="this.form.submit()"><option value="0">All</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
+<label class="f">Search<span class="search"><input class="inp" data-search="vt" placeholder="Name, ID, class…"></span></label><span class="chip" data-found="vt"></span></form></div>
+<form method="post" action="/verify/teachers/verify" class="card scroll" data-confirm="Verify the ticked teachers? Afterwards only admins can change their information and classes."><input type="hidden" name="faculty" value="{{ f }}">
+<div class="row"><h2>Not verified yet ({{ rows|length }})</h2><span class="sp"></span><button class="btn ok">🔒 Verify ticked teachers</button></div>
+<table class="tbl" id="vt"><thead><tr><th><input type="checkbox" title="Select all shown" onclick="document.querySelectorAll('input[name=pick]').forEach(b=>{if(b.closest('tr').offsetParent)b.checked=this.checked})"></th><th></th><th>Teacher</th><th>Information</th><th>Classes</th></tr></thead><tbody>
+{% for x in rows %}{% set t = x.t %}<tr><td><input type="checkbox" name="pick" value="{{ t.id }}:{{ x.fp }}"></td><td>{{ avatar(t.photo, t.name, 44) }}</td>
+<td><a href="/teachers/{{ t.id }}"><b>{{ t.name }}</b></a>{% if t.name_km %}<br>{{ t.name_km }}{% endif %}<br><small>{{ t.teacher_code }} · {{ t.faculty.name_en }}</small>{% if t.edited_at %}<br><span class="badge b-warn">changed {{ t.edited_at.strftime('%d/%m %H:%M') }}</span>{% endif %}</td>
+<td><small>{{ t.gender or '-' }} · {{ t.dob.strftime('%d/%m/%Y') if t.dob else '-' }} · {{ t.phone or '-' }}<br>{{ t.email or '' }}<br>{{ [t.position, t.degree, t.specialty]|select|join(' · ') }}</small></td>
+<td><small>{% for l in x.lines %}{{ l }}<br>{% else %}no classes{% endfor %}</small></td></tr>
+{% else %}<tr><td colspan="5" class="empty">Every teacher here is verified.</td></tr>{% endfor %}</tbody></table></form>
+<p><small>Every change a teacher makes is written to the <a href="/audit">Audit Log</a>. To let one verified teacher edit again, press <b>Unlock</b> on their page.</small> · <a href="/verify">← Verify information</a></p>{% endblock %}

@@ -200,3 +200,83 @@ def test_web_create_print_verify_and_send_back(client):
     client.post(f"/samples/{bid}/clear")
     assert "Chan" not in client.get("/samples").text
     assert client.get("/verify").status_code == client.get("/classes").status_code == 200
+
+
+# ------------------------------------------------------------------ verified by an admin = only admins can change it
+def locked_student(db, **kw):
+    st = Student(**{**dict(student_code="IMP-1", class_id=db.scalar(select(ClassGroup.id)), telegram_id=2001, name="Imported", lang="en",
+                           phone="012345678"), **kw})
+    db.add(st); db.commit()
+    assert seats.verify(db, st)
+    return st
+
+
+def test_after_admin_verify_the_student_cannot_change_or_request(db, bot):
+    st = locked_student(db)                                                 # imported student; most fields are empty
+    sb._save(2001, address="PP", phone="000000000"); db.expire_all()
+    assert st.address is None and st.phone == "012345678"                   # not even empty fields
+    for data in ("ch:menu", "ch:f:phone", "ch:other"):
+        c = press(data, State(), ob.change_cb)
+        assert c.message.out == [] and "🔒" in c.alerts[0]
+    c = press(f"vf:fix:s:{st.id}", State(), ob.verify_cb)                    # button of an older message
+    assert c.message.out == [] and "🔒" in c.alerts[0]
+    state = State(); asyncio.run(state.update_data(field="phone"))          # was typing while the admin verified
+    m = say(ob.change_value, state, "011222333")
+    assert "🔒" in m.out[0][0] and not ic.pending(db, st)
+    state = State(); asyncio.run(state.update_data(kind="s", pid=st.id))
+    assert "🔒" in say(ob.fix_text, state, "my name is wrong").out[0][0]
+    with pytest.raises(PermissionError):
+        ic.propose(db, st, "phone", "011222333")
+    state = State(); m = say(sb.reg_begin, state, "📝")
+    assert "🔒" in m.out[0][0] and state.s is None and sb.next_step(st) is None
+    m = Msg("👤"); asyncio.run(sb.my_profile(m))
+    assert "🔒" in m.out[0][0] and m.out[0][1] is None                      # no change button
+    assert ("student", st) not in orc.verify_targets(db, "students", only_unverified=False)
+    assert orc.report_fix(db, "s", st.id, 2001, "x") is None
+
+
+def test_admin_edits_keep_the_lock_and_unlock_reopens(db, bot):
+    st = locked_student(db)
+    st.phone = "099000000"; db.commit()
+    assert st.admin_locked and st.verified_at
+    ssf.reset_qr(db, st); ssf.link(db, st.invite_token, 2005)               # new phone: still locked
+    assert st.admin_locked
+    assert seats.unlock(db, st) and not st.admin_locked and ic.propose(db, st, "phone", "011222333")
+    _, (card, *_) = cards(db)
+    claim(db, card, tg=2009, **FULL); seats.verify(db, card)
+    card.locked_at = None; db.commit()                                      # verified by v3.6.0, before locked_at existed
+    assert card.admin_locked and seats.unlock(db, card) and card.seat == "open"
+
+
+def test_reset_qr_does_not_turn_a_student_into_a_free_card(db):
+    cid, (a, *_) = cards(db)
+    claim(db, a, **FULL); seats.send(db, a); ssf.reset_qr(db, a)            # lost phone before the admin verified
+    n = rollover.active_counts(db)[cid]
+    assert seats.delete_free(db, cid) == 2 and db.get(Student, a.id) and rollover.active_counts(db)[cid] == n
+    assert seats.waiting(db) == [a] and seats.verify(db, a)
+
+
+def test_web_lock_unlock_and_bulk(client):
+    with client.S() as db:
+        st = Student(student_code="W1", name="Web One", class_id=1, telegram_id=2001)
+        db.add_all([st, Student(student_code="W2", name="Web Two", class_id=1)]); db.commit()
+        sid, two = st.id, db.scalar(select(Student.id).where(Student.student_code == "W2"))
+    page = client.get(f"/students/{sid}").text
+    fp = re.search(r'name="fp" value="(\w+)"', page).group(1)
+    client.post(f"/students/{sid}/lock", data={"fp": "old"})
+    with client.S() as db:
+        assert not db.get(Student, sid).admin_locked                        # page was out of date
+    client.post(f"/students/{sid}/lock", data={"fp": fp})
+    page = client.get(f"/students/{sid}").text
+    assert "Verified by an admin" in page and "Send info to verify" not in page
+    client.post(f"/students/{sid}", data=dict(student_code="W1", name="Web 1st", class_id=1))   # admins still can
+    with client.S() as db:
+        assert db.get(Student, sid).name == "Web 1st" and db.get(Student, sid).admin_locked
+    client.post(f"/students/{sid}/lock", data={"unlock": "1"})
+    client.post("/classes/1/students/bulk", data={"sid": [sid, two], "action": "lock"})
+    with client.S() as db:
+        assert db.get(Student, sid).admin_locked and db.get(Student, two).admin_locked
+    assert client.get("/classes/1").text.count("🔒 verified") == 2
+    client.post("/classes/1/students/bulk", data={"sid": [two], "action": "unlock"})
+    with client.S() as db:
+        assert not db.get(Student, two).admin_locked

@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_ui.html" import badge, icon %}{% block h1 %}{{ nav.teachers }}{% endblock %}{% block body %}
+<div class="card row" style="margin-bottom:1rem"><div><b>✏️ Teachers edit their own information and classes</b><br><small>Open or close editing in Telegram, then check and verify each teacher.</small></div><span class="sp"></span><a class="btn" href="/verify/teachers">Edit & verify</a></div>
 <div class="card" style="margin-bottom:1rem"><form method="get" class="row">
 <label class="f">Faculty<select name="faculty" class="inp"><option value="0">All</option>{% for x in faculties %}<option value="{{ x.id }}" {{ 'selected' if x.id==f }}>{{ x.name_en }}</option>{% endfor %}</select></label>
 <label class="f">Status<select name="status" class="inp"><option value="">All</option>{% for s in ['unlinked','pending','approved','blocked'] %}<option {{ 'selected' if s==st }}>{{ s }}</option>{% endfor %}</select></label>

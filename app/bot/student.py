@@ -47,7 +47,7 @@ class IsStudent(Filter):
 def smenu(lang: str, st: Student | None = None) -> ReplyKeyboardMarkup:
     b = lambda k: KeyboardButton(text=tr(lang, k))
     rows = [[b("sb_checkin")], [b("sb_att"), b("sb_schedule")], [b("sb_profile"), b("sb_lang")], [b("b_events")]]
-    if st is not None and (st.seat or profiles.student_missing(st)):
+    if st is not None and not st.admin_locked and (st.seat or profiles.student_missing(st)):
         rows.insert(1, [b("sb_register")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
@@ -72,7 +72,7 @@ async def link_by_qr(m: Message, command: CommandObject, state: FSMContext):
         await m.answer(tr(st.lang, "seat_ok" if st.seat else "stu_ok", name=st.name,
                           cls=f"{cls.faculty.name_en} · Y{cls.year} · {cls.name}"),
                        reply_markup=smenu(st.lang, st))
-        lang, need = st.lang, bool(st.seat or profiles.student_missing(st))
+        lang, need = st.lang, not st.admin_locked and bool(st.seat or profiles.student_missing(st))
     if need:  # straight into registration after the first scan
         await reg_start(m, state, lang)
 
@@ -172,7 +172,8 @@ def profile_text(db, st: Student) -> str:
               code=none if st.seat and seats.sample_code(st) else e(st.student_code), cls=e(f"Y{cls.year} · {cls.name}"), g=g,
               dob=f"{st.dob:%d/%m/%Y}" if st.dob else "—", phone=e(st.phone), pn=e(st.parent_name), pp=e(st.parent_phone),
               addr=e(st.address), photo=tr(st.lang, "yes") if st.photo else tr(st.lang, "no"),
-              todo=tr(st.lang, "sprof_todo", x=", ".join(miss)) if miss else "")
+              todo=tr(st.lang, "adm_locked") if st.admin_locked else
+              tr(st.lang, "sprof_todo", x=", ".join(miss)) if miss else "")
 
 
 @srouter.message(F.text.in_(all_langs("sb_profile")), IsStudent())
@@ -184,7 +185,8 @@ async def my_profile(m: Message):
         wait = ic.pending(db, st)
         if wait:
             text += "\n" + tr(st.lang, "ch_waiting", x=", ".join(ic.label(k, st.lang) for k in wait))
-        kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=tr(st.lang, "b_change"), callback_data="ch:menu")]])
+        kb = None if seat or st.admin_locked else InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=tr(st.lang, "b_change"), callback_data="ch:menu")]])
     if f:
         await m.answer_photo(FSInputFile(f), caption=text, parse_mode="HTML", reply_markup=kb)
     else:
@@ -242,7 +244,7 @@ async def seat_cb(c: CallbackQuery, state: FSMContext):
         if st.status != "active":
             return await c.answer(tr(st.lang, "stu_left"), show_alert=True)
         if not st.seat:  # verified in the meantime
-            return await c.answer(tr(st.lang, "reg_locked"), show_alert=True)
+            return await c.answer(tr(st.lang, "adm_locked"), show_alert=True)
         lang = st.lang
         if what == "send":
             await state.clear()
@@ -284,6 +286,8 @@ STEPS = [("gender", SReg.gender, "reg_gender"), ("dob", SReg.dob, "reg_dob"), ("
 
 def next_step(st: Student, after: str | None = None):
     """Next step after field `after`. Once registered / verified, filled fields are locked and skipped."""
+    if st.admin_locked:
+        return None
     steps = steps_for(st)
     names = [f for f, _, _ in steps]
     for step in steps[names.index(after) + 1 if after in names else 0:]:
@@ -296,7 +300,7 @@ async def _advance(m: Message, state: FSMContext, after: str | None = None):
     one = bool((await state.get_data()).get("one"))  # only this field was asked (sample student correcting something)
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
-        lang, step, seat = st.lang, None if one else next_step(st, after), bool(st.seat)
+        lang, step, seat, final = st.lang, None if one else next_step(st, after), bool(st.seat), st.admin_locked
         text, kb = profile_text(db, st), smenu(st.lang, st)
         ask = question(st, step) if step else ""
     if step is None:
@@ -304,7 +308,7 @@ async def _advance(m: Message, state: FSMContext, after: str | None = None):
         if seat:
             await m.answer(text, parse_mode="HTML", reply_markup=kb)
             return await seat_panel(m, m.from_user.id)
-        return await m.answer(tr(lang, "reg_done") + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
+        return await m.answer(("" if final else tr(lang, "reg_done") + "\n\n") + text, parse_mode="HTML", reply_markup=kb)
     await state.set_state(step[1])
     await m.answer(ask, reply_markup=ask_kb(lang, step[0], skip=step[0] != "name"))
 
@@ -322,6 +326,9 @@ async def reg_begin(m: Message, state: FSMContext):
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
         lang = st.lang
+        if st.admin_locked:
+            await state.clear()
+            return await m.answer(tr(lang, "adm_locked"), reply_markup=smenu(lang, st))
         if ic.locked(st) and not profiles.student_missing(st):  # an old keyboard may still show the button
             await state.clear()
             return await m.answer(tr(lang, "reg_locked"), reply_markup=smenu(lang, st))
@@ -334,6 +341,8 @@ async def reg_begin(m: Message, state: FSMContext):
 def _save(tg_id: int, **kw) -> Student:
     with SessionLocal() as db:
         st = get_student(db, tg_id)
+        if st.admin_locked:  # verified while they were typing
+            return st
         lock = ic.locked(st)
         for k, v in kw.items():
             if not (lock and getattr(st, k)):  # locked: only empty fields may be filled in directly
@@ -452,7 +461,7 @@ async def reg_photo(m: Message, state: FSMContext):
             return await m.answer(tr(lang, "photo_bad"))
         with SessionLocal() as db:
             st = get_student(db, m.from_user.id)
-            if ic.locked(st) and st.photo:
+            if st.admin_locked or (ic.locked(st) and st.photo):
                 return await _advance(m, state, "photo")
             try:
                 name = profiles.save_photo("student", st.id, data, st.photo)

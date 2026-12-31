@@ -160,10 +160,10 @@ def verify_targets(db: Session, who: str, only_unverified: bool = True) -> list[
         return [("teacher", t)] if t and t.telegram_id else []
     if kind == "student":
         s = db.get(Student, n)
-        return [("student", s)] if s and s.telegram_id else []
+        return [("student", s)] if s and s.telegram_id and not s.admin_locked else []
     people = audience_people(db, who)
     return [(k, p) for k, p in people if not (only_unverified and p.verified_at)
-            and not getattr(p, "seat", "")]  # sample students are verified by the admin
+            and not getattr(p, "seat", "") and not getattr(p, "admin_locked", False)]  # these are verified by the admin
 
 
 def confirm(db: Session, kind: str, pid: int, tg_id: int, now: datetime | None = None):
@@ -171,6 +171,8 @@ def confirm(db: Session, kind: str, pid: int, tg_id: int, now: datetime | None =
     p = db.get(Teacher if kind == "t" else Student, pid)
     if p is None or p.telegram_id != tg_id:
         return None
+    if getattr(p, "admin_locked", False):
+        return p  # already final
     p.verified_at = now or ss.now_local()
     db.commit()
     return p
@@ -180,7 +182,7 @@ def report_fix(db: Session, kind: str, pid: int, tg_id: int, text: str, now: dat
     """Person said something is wrong; store it, clear 'verified', tell the admins."""
     model = Teacher if kind == "t" else Student
     p = db.get(model, pid)
-    if p is None or p.telegram_id != tg_id or not text.strip():
+    if p is None or p.telegram_id != tg_id or not text.strip() or getattr(p, "admin_locked", False):
         return None
     now = now or ss.now_local()
     fx = InfoFix(kind="teacher" if kind == "t" else "student", person_id=pid, text=text.strip()[:2000], created_at=now)

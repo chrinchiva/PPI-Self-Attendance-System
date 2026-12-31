@@ -83,6 +83,8 @@ def propose(db: Session, st: Student, field: str, value: str, now: datetime | No
     """Store a request and tell the admins. None = same as the stored value (nothing to do)."""
     if field not in FIELDS or not value:
         raise ValueError("unknown field or empty value")
+    if st.admin_locked:
+        raise PermissionError("verified by an admin")
     if field != "photo" and _current(st, field) == value:
         return None
     for old in db.scalars(select(InfoFix).where(InfoFix.kind == "student", InfoFix.person_id == st.id,
@@ -131,7 +133,7 @@ def approve(db: Session, fx: InfoFix, by: str, now: datetime | None = None) -> b
     db.commit()
     if new_photo and old_photo != new_photo:
         prof.delete_photo(old_photo)
-    if st.telegram_id and set(ch) - {"photo"}:
+    if st.telegram_id and set(ch) - {"photo"} and not st.admin_locked:
         orc.ask_verify(db, [("student", st)], now)
     return True
 

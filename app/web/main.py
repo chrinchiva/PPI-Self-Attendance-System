@@ -28,7 +28,7 @@ from datetime import timezone
 from ..version import VERSION
 from .. import paths
 from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
-from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io, student_io, info_change as ic, seats
+from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io, student_io, info_change as ic, seats, teacher_self
 from ..models import CalendarEvent, InfoFix
 from .i18n import NAV
 from .security import hash_password, verify_password
@@ -388,7 +388,8 @@ def teacher_edit_page(request: Request, tid: int, user: User = Depends(need_user
     n_late = db.scalar(select(func.count()).select_from(TeacherAttendance).where(TeacherAttendance.teacher_id == tid,
                                                                                 TeacherAttendance.is_late == True)) or 0  # noqa: E712
     return render(request, "teacher_edit.html", user, db, t=t, faculties=db.scalars(select(Faculty)).all(),
-                  week=sv.teacher_week(db, tid), recent=recent, n=n, n_late=n_late)
+                  week=sv.teacher_week(db, tid), recent=recent, n=n, n_late=n_late, fp=teacher_self.fingerprint(db, t),
+                  edit_open=teacher_self.is_open(db))
 
 
 @app.post("/teachers/{tid}")
@@ -557,6 +558,13 @@ async def students_bulk(request: Request, cid: int, user: User = Depends(need_us
     form = await request.form()
     ids = [int(v) for v in form.getlist("sid") if str(v).isdigit()]
     action = str(form.get("action") or "")
+    if action in ("lock", "unlock"):  # sample students are verified on their own page, after a look at the data
+        done = [i for i in ids if (st := db.get(Student, i)) and st.class_id == cid and not st.seat
+                and (seats.verify if action == "lock" else seats.unlock)(db, st)]
+        audit(db, user, "update", "student", None, f"{action} class={cid} ids={done[:50]}")
+        db.commit()
+        flash(request, f"{len(done)} student(s) " + ("verified and locked" if action == "lock" else "unlocked"), not done)
+        return go(f"/classes/{cid}")
     res = ro.bulk(db, ids, action)
     if not res["ok"]:
         flash(request, res["error"], True)
@@ -640,6 +648,26 @@ async def samples_verify(request: Request, user: User = Depends(need_user), db: 
     flash(request, f"{len(done)} student(s) verified and locked"
           + (f" · {changed} changed their information while you were looking: check them again" if changed else ""), not done)
     return go("/samples")
+
+
+@app.post("/students/{sid}/lock")
+def student_lock(request: Request, sid: int, fp: str = Form(""), unlock: str = Form(""), user: User = Depends(need_user),
+                 db: Session = Depends(get_db)):
+    """Admin verifies one student (only admins can change the data afterwards), or lets the student edit again."""
+    st = db.get(Student, sid)
+    if not st:
+        return go("/classes")
+    if unlock:
+        ok, msg = seats.unlock(db, st), "Unlocked: the student can correct their information again"
+    elif seats.fingerprint(st) != fp:
+        ok, msg = False, ""
+    else:
+        ok, msg = seats.verify(db, st), "Verified and locked: only admins can change this student now"
+    if ok:
+        audit(db, user, "update", "student", sid, "unlock" if unlock else "verified and locked")
+        db.commit()
+    flash(request, msg if ok else "Not done: the information changed meanwhile, or the name is still a sample name. Check it again.", not ok)
+    return go(f"/students/{sid}")
 
 
 @app.post("/samples/{sid}/back")
@@ -789,6 +817,68 @@ def verify_page(request: Request, status: str = "open", user: User = Depends(nee
     return render(request, "verify.html", user, db, st=orc.verify_stats(db), fixes=orc.fixes(db, status), status=status,
                   faculties=db.scalars(select(Faculty)).all(), classes=ro.active_classes(db), out=orc.outbox_counts(db),
                   bot=bot_status(db))
+
+
+@app.get("/verify/teachers")
+def verify_teachers_page(request: Request, faculty: int = 0, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    rows = []
+    for t in teacher_self.to_verify(db, faculty):
+        lines = [f"{sv.DAYS_EN[wd]} {r['time']} · {r['class'].name if r['class'] else '?'} · {r['subject'].name if r['subject'] else '?'}"
+                 for wd, day in enumerate(sv.teacher_week(db, t.id)) for r in day]
+        rows.append({"t": t, "fp": teacher_self.fingerprint(db, t), "lines": lines})
+    return render(request, "verify_teachers.html", user, db, rows=rows, open=teacher_self.is_open(db), f=faculty,
+                  faculties=db.scalars(select(Faculty)).all())
+
+
+@app.post("/verify/teachers/switch")
+def verify_teachers_switch(request: Request, open: str = Form(""), tell: str = Form(""), user: User = Depends(need_user),
+                           db: Session = Depends(get_db)):
+    n = teacher_self.set_open(db, bool(open), bool(tell))
+    audit(db, user, "update", "settings", None, f"teacher_edit={'open' if open else 'closed'} told={n}")
+    db.commit()
+    flash(request, ("Teachers can edit now" + (f" - {n} told on Telegram" if tell else "")) if open else
+          "Closed: teachers can no longer change their information or classes")
+    return go("/verify/teachers")
+
+
+@app.post("/verify/teachers/verify")
+async def verify_teachers_verify(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = await request.form()
+    done, changed = [], 0
+    for v in form.getlist("pick"):
+        tid, _, fp = str(v).partition(":")
+        t = db.get(Teacher, int(tid)) if tid.isdigit() else None
+        if t is None or t.admin_locked:
+            continue
+        if teacher_self.fingerprint(db, t) != fp:
+            changed += 1
+        elif teacher_self.verify(db, t):
+            done.append(t.id)
+    if done:
+        audit(db, user, "update", "teacher", None, f"verified and locked {done[:100]}")
+        db.commit()
+    flash(request, f"{len(done)} teacher(s) verified and locked"
+          + (f" · {changed} changed something while you were looking: check them again" if changed else ""), not done)
+    f = str(form.get("faculty") or "0")
+    return go(f"/verify/teachers?faculty={f if f.isdigit() else 0}")
+
+
+@app.post("/teachers/{tid}/lock")
+def teacher_lock(request: Request, tid: int, fp: str = Form(""), unlock: str = Form(""), user: User = Depends(need_user),
+                 db: Session = Depends(get_db)):
+    t = db.get(Teacher, tid)
+    if not t:
+        return go("/teachers")
+    if unlock:
+        ok, msg = teacher_self.unlock(db, t), "Unlocked" + ("" if teacher_self.is_open(db) else
+                                                            ". Editing is still closed for all teachers: open it under Verify Info → Teachers")
+    else:
+        ok, msg = teacher_self.fingerprint(db, t) == fp and teacher_self.verify(db, t), "Verified and locked: only admins can change this teacher now"
+    if ok:
+        audit(db, user, "update", "teacher", tid, "unlock" if unlock else "verified and locked")
+        db.commit()
+    flash(request, msg if ok else "Not done: something changed meanwhile. Check it again.", not ok)
+    return go(f"/teachers/{tid}")
 
 
 @app.post("/verify/ask")
@@ -1223,7 +1313,7 @@ def student_edit_page(request: Request, sid: int, user: User = Depends(need_user
     classes = [c for c in db.scalars(select(ClassGroup).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name))
                if c.active or c.id == st.class_id]
     return render(request, "student_edit.html", user, db, s=st, classes=classes, statuses=ro.STATUSES, week=sv.class_week(db, st.class_id),
-                  att=ssf.my_attendance(db, st, limit=12), missing=prof.student_missing(st))
+                  att=ssf.my_attendance(db, st, limit=12), missing=prof.student_missing(st), fp=seats.fingerprint(st))
 
 
 @app.post("/students/{sid}")

@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..models import ClassGroup, Student
+from ..models import ClassGroup, Student, is_free_card
 from . import outreach as orc, profiles as prof, sessions as ss, student_self as ssf
 
 MAX_PER_CLASS = 200  # free cards in one class
@@ -41,7 +41,7 @@ def missing(st: Student) -> list[str]:
 
 def free_count(db: Session, class_id: int) -> int:
     return db.scalar(select(func.count()).select_from(Student).where(
-        Student.class_id == class_id, Student.seat != "", Student.telegram_id.is_(None))) or 0
+        Student.class_id == class_id, is_free_card())) or 0
 
 
 def _add(db: Session, class_id: int, no: int) -> Student:
@@ -71,8 +71,7 @@ def create(db: Session, class_id: int, n: int) -> int:
 def delete_free(db: Session, class_id: int) -> int:
     """Remove the cards nobody has scanned."""
     from . import purge
-    ids = list(db.scalars(select(Student.id).where(Student.class_id == class_id, Student.seat != "",
-                                                   Student.telegram_id.is_(None))))
+    ids = list(db.scalars(select(Student.id).where(Student.class_id == class_id, is_free_card())))
     for i in ids:
         purge.delete(db, "student", i)
     db.commit()
@@ -124,7 +123,7 @@ def waiting(db: Session) -> list[Student]:
 
 
 def filling(db: Session) -> list[Student]:
-    return list(db.scalars(select(Student).where(Student.seat == "open", Student.telegram_id.is_not(None),
+    return list(db.scalars(select(Student).where(Student.seat == "open", ~is_free_card(),
                                                  Student.status == "active").order_by(Student.class_id, Student.seat_no)))
 
 
@@ -135,15 +134,32 @@ def fingerprint(st: Student) -> str:
 
 
 def verify(db: Session, st: Student, now: datetime | None = None) -> bool:
-    """Admin checked the information: it becomes a normal, locked student."""
-    if not st.seat or not st.telegram_id or sample_name(st):
+    """Admin checked the information (sample or normal student): from now on only admins can change it."""
+    if st.admin_locked or (st.seat and sample_name(st)):
         return False
     now = now or ss.now_local()
-    st.seat, st.verified_at, st.registered_at = "", now, st.registered_at or now
+    st.seat, st.locked_at, st.verified_at, st.registered_at = "", now, now, st.registered_at or now
+    if not st.telegram_id:
+        db.commit()
+        return True
     km = st.lang == "km"
     orc.queue(db, st.telegram_id, ("✅ អ្នកគ្រប់គ្រងបានផ្ទៀងផ្ទាត់ព័ត៌មានរបស់អ្នកហើយ។ 🔒 អ្នកមិនអាចកែដោយខ្លួនឯងទៀតទេ។" if km else
                                    "✅ The admin verified your information. 🔒 You can no longer change it yourself.")
               + f"\n\n<b>{html.escape(st.name)}</b> ({html.escape(st.student_code)})", ref="seat")
+    db.commit()
+    return True
+
+
+def unlock(db: Session, st: Student) -> bool:
+    """Let the student correct their information again; an admin must verify it afterwards."""
+    if not st.admin_locked:
+        return False
+    st.locked_at = st.verified_at = None
+    if st.seat_no:
+        st.seat = "open"  # sample card: editable again
+    if st.telegram_id:
+        orc.queue(db, st.telegram_id, "🔓 អ្នកអាចកែព័ត៌មានរបស់អ្នកបានម្តងទៀត៖ 👤 ព័ត៌មានខ្ញុំ" if st.lang == "km" else
+                  "🔓 You can correct your information again: 👤 My profile", ref="seat")
     db.commit()
     return True
 
@@ -180,9 +196,9 @@ def clear(db: Session, st: Student) -> Student | None:
 def overview(db: Session) -> list[dict]:
     from .rollover import active_classes, active_counts
     real, n = active_counts(db), {}
-    for cid, seat, linked, k in db.execute(select(Student.class_id, Student.seat, Student.telegram_id.is_not(None), func.count())
-                                           .where(Student.seat != "", Student.status == "active")
-                                           .group_by(Student.class_id, Student.seat, Student.telegram_id.is_not(None))):
+    for cid, seat, free, k in db.execute(select(Student.class_id, Student.seat, is_free_card(), func.count())
+                                         .where(Student.seat != "", Student.status == "active")
+                                         .group_by(Student.class_id, Student.seat, is_free_card())):
         d = n.setdefault(cid, {"free": 0, "filling": 0, "waiting": 0})
-        d["free" if not linked else "waiting" if seat == "sent" else "filling"] += k
+        d["free" if free else "waiting" if seat == "sent" else "filling"] += k
     return [{"c": c, "real": real.get(c.id, 0), **n.get(c.id, {"free": 0, "filling": 0, "waiting": 0})} for c in active_classes(db)]

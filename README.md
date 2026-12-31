@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (144 tests)
+`python -m pytest -q`  (160 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -69,7 +69,8 @@ See `RELEASING.md` to build and publish versions.
 ## v3.4 - Double periods, too-late rule, profiles, academic calendar, daily report
 - **Double period = one scan**: same teacher + class + subject in consecutive sessions (e.g. Morning 1 + 2) -> the teacher checks in once; the record covers both sessions, check-out/auto-close/reports use the end of the 2nd session. Switch off in Settings -> Rules.
 - **Too late = blocked**: more than 30 min (Settings -> Rules -> *Too late*) after the start, check-in is refused and head/admins are alerted. In a double period the teacher can still start the 2nd part. Admins can add a manual record with a reason.
-- **Sample students** (Classes -> *Sample students & QR*): set a number of QR cards per class (Student 1..N), print them, and real students scan one and enter their own name, ID, phone, photo... They can change it until an admin verifies it; then it is locked. Cards nobody scanned are not counted in attendance.
+- **Teachers edit their own information and classes** (Verify Info -> *Teachers: edit & verify*): while an admin keeps editing open, teachers who are not verified yet can change their name, information and weekly classes in Telegram (add, change, remove; conflicts are refused). Closing the switch or verifying the teacher stops it. All changes are in the Audit Log.
+- **Sample students** (Classes -> *Sample students & QR*): set a number of QR cards per class (Student 1..N), print them, and real students scan one and enter their own name, ID, phone, photo... They can change it until an admin verifies it; then it is locked. After that only admins can change it (the student cannot even send a change request); **Verify and lock** / **Unlock** is also on every student page and in the class bulk actions. Cards nobody scanned are not counted in attendance.
 - **Early check-in limit**: a class can be started from 15 min before its start (Settings -> Rules -> *Earliest check-in*, 0 = no limit). In Telegram the teacher sees only the class to start now (👉) or being taught; **📋 View all today's classes** / **🙈 Hide other classes** switches to the whole day.
 - **On time / late alerts**: reminder before the session, "starts now", "you are late", last call 5 min before check-in closes, "missed". The check-in reply says 🟢 on time or ⚠️ late N min, and the faculty head + admins get late / blocked alerts.
 - **Teacher profile**: gender, date of birth, email, address, position, degree, specialty, hire date, note, photo (web upload, or the teacher sends it in Telegram via 👤 My profile).

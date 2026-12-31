@@ -41,7 +41,13 @@ class Teacher(Base):
     hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     photo: Mapped[str | None] = mapped_column(String(80), nullable=True)  # file name in data/photos
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # an admin verified: only admins edit it
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # last own change in Telegram
     faculty: Mapped[Faculty] = relationship(foreign_keys=[faculty_id])
+
+    @property
+    def admin_locked(self) -> bool:
+        return bool(self.locked_at)
 
 
 class ClassGroup(Base):
@@ -201,12 +207,29 @@ class Student(Base):
     seat: Mapped[str] = mapped_column(String(8), default="")
     seat_no: Mapped[int | None] = mapped_column(Integer, nullable=True)  # number on the printed card
     seat_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # admin verified: see admin_locked
     klass: Mapped[ClassGroup] = relationship(foreign_keys=[class_id])
+
+    @property
+    def admin_locked(self) -> bool:
+        """An admin verified this student: the student can no longer change or request anything, only admins can.
+        (A used sample card without locked_at was verified in v3.6.0.)"""
+        return not self.seat and bool(self.locked_at or self.seat_no)
+
+    @property
+    def free_card(self) -> bool:
+        return bool(self.seat) and not self.telegram_id and self.name.startswith("Student ")
+
+
+def is_free_card():
+    """SQL condition: a sample card nobody uses. A card with a real name belongs to someone, even while its phone is
+    unlinked (Reset QR after a lost phone)."""
+    return (Student.seat != "") & Student.telegram_id.is_(None) & Student.name.like("Student %")
 
 
 def is_real_student():
     """SQL condition: a person, not a sample card that nobody has scanned yet."""
-    return (Student.seat == "") | Student.telegram_id.is_not(None)
+    return ~is_free_card()
 
 
 class User(Base):
@@ -344,7 +367,7 @@ VERIFIED_FIELDS = {
 def _clear_verified(session, _ctx, _instances):
     for o in list(session.dirty):
         fields = VERIFIED_FIELDS.get(type(o))
-        if not fields or not o.verified_at:
+        if not fields or not o.verified_at or getattr(o, "admin_locked", False):  # admin verified: only admins edit it
             continue
         attrs = inspect(o).attrs
         if attrs.verified_at.history.has_changes():  # being confirmed right now

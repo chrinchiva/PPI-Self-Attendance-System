@@ -1,8 +1,12 @@
 {% extends "base.html" %}{% from "_ui.html" import week_table, avatar %}{% block h1 %}{{ s.name }} · {{ s.student_code }}{% endblock %}{% block body %}
-{% if s.seat %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem"><b>🎫 Sample student, card {{ s.seat_no }}.</b> {% if not s.telegram_id %}Nobody has scanned this card yet.{% elif s.seat=='sent' %}Waiting for you to verify on <a href="/samples">Sample students & QR</a>.{% else %}The student is still filling in their information.{% endif %} They can change it until an admin verifies it.</div>
+{% if s.seat %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem"><b>🎫 Sample student, card {{ s.seat_no }}.</b> {% if s.free_card %}Nobody has scanned this card yet.{% elif s.seat=='sent' %}Waiting for you to verify on <a href="/samples">Sample students & QR</a>.{% else %}The student is still filling in their information.{% endif %} They can change it until an admin verifies it.</div>
+{% elif s.admin_locked %}<div class="card row" style="border-left:4px solid var(--ok);margin-bottom:1rem"><div><b>🔒 Verified by an admin.</b> The student can no longer change or request anything. Only admins can edit it here.{% if missing %} Still missing: {{ missing|join(', ') }}.{% endif %}</div><span class="sp"></span>
+<form method="post" action="/students/{{ s.id }}/lock" data-confirm="Let the student change their information again?"><button class="btn s sm" name="unlock" value="1">🔓 Unlock</button></form></div>
 {% elif missing %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Registration incomplete - missing: <b>{{ missing|join(', ') }}</b>.
 {% if s.telegram_id %}The student can finish it in Telegram (📝 Complete registration), or fill it in here.{% else %}The student has not scanned their QR card yet.{% endif %}</div>
 {% elif s.registered_at %}<div class="card" style="border-left:4px solid var(--ok);margin-bottom:1rem">Registration complete ({{ s.registered_at.strftime('%Y-%m-%d') }}).</div>{% endif %}
+{% if not s.admin_locked and not s.free_card %}<form method="post" action="/students/{{ s.id }}/lock" class="card row" style="margin-bottom:1rem" data-confirm="Verify this student? Afterwards only admins can change the information."><input type="hidden" name="fp" value="{{ fp }}">
+<div><b>Is this information correct?</b><br><small>After you verify, the student cannot change it any more.</small></div><span class="sp"></span><button class="btn ok">🔒 Verify and lock</button></form>{% endif %}
 {% set verify_who = 'student:' ~ s.id %}{% set vp = s %}{% include "_verify_card.html" %}
 <div class="grid g2" style="align-items:start">
 <form method="post" class="card grid">

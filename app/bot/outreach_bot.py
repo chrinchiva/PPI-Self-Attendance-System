@@ -50,6 +50,8 @@ async def verify_cb(c: CallbackQuery, state: FSMContext):
         lang = p.lang if p else "km"
         if p is None or p.id != pid or (k or " ")[0] != kind:
             return await c.answer(tr(lang, "vf_not_you"), show_alert=True)
+        if what != "ok" and getattr(p, "admin_locked", False):
+            return await c.answer(tr(lang, "adm_locked"), show_alert=True)
         if what == "ok":
             orc.confirm(db, kind, pid, c.from_user.id)
     if what == "ok":
@@ -76,6 +78,8 @@ async def fix_text(m: Message, state: FSMContext):
         lang = p.lang if p else "km"
         if m.text.startswith("/") or m.text in all_langs("b_cancel"):
             return await m.answer(tr(lang, "cancelled"))
+        if getattr(p, "admin_locked", False):
+            return await m.answer(tr(lang, "adm_locked"))
         fx = orc.report_fix(db, data.get("kind", ""), int(data.get("pid") or 0), m.from_user.id, m.text)
     await m.answer(tr(lang, "vf_fix_ok" if fx else "vf_not_you"))
 
@@ -98,6 +102,9 @@ async def change_cb(c: CallbackQuery, state: FSMContext):
         if k != "student":
             return await c.answer(tr(p.lang if p else "km", "vf_not_you"), show_alert=True)
         lang, pid, active, seat = p.lang, p.id, p.status == "active", bool(p.seat)
+        if p.admin_locked:
+            await state.clear()
+            return await c.answer(tr(lang, "adm_locked"), show_alert=True)
     if not active:
         return await c.answer(tr(lang, "stu_left"), show_alert=True)
     if seat:  # sample student, not verified yet: change it directly, no request needed
@@ -134,6 +141,9 @@ async def change_value(m: Message, state: FSMContext):
         if text.startswith("/") or text in all_langs("b_cancel") or any(text in all_langs(k) for k in MENU_KEYS):
             await state.clear()
             return await m.answer(tr(lang, "cancelled"), reply_markup=menu)
+        if st.admin_locked:  # verified while they were typing
+            await state.clear()
+            return await m.answer(tr(lang, "adm_locked"), reply_markup=menu)
         if st.status != "active":
             await state.clear()
             return await m.answer(tr(lang, "stu_left"), reply_markup=menu)

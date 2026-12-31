@@ -1,4 +1,7 @@
 {% extends "base.html" %}{% from "_ui.html" import week_table, avatar, badge %}{% block h1 %}{{ t.name }} · {{ t.teacher_code }}{% endblock %}{% block body %}
+<form method="post" action="/teachers/{{ t.id }}/lock" class="card row" style="margin-bottom:1rem;border-left:4px solid var({{ '--ok' if t.admin_locked else '--warn' }})">
+{% if t.admin_locked %}<div><b>🔒 Verified by an admin.</b> Only admins can change this teacher's information and classes.</div><span class="sp"></span><button class="btn s sm" name="unlock" value="1">🔓 Unlock</button>
+{% else %}<input type="hidden" name="fp" value="{{ fp }}"><div><b>Not verified yet.</b> {% if edit_open %}The teacher can change their information and classes in Telegram.{% else %}<a href="/verify/teachers">Editing is closed</a>, so only admins can change it.{% endif %}</div><span class="sp"></span><button class="btn ok">🔒 Verify and lock</button>{% endif %}</form>
 {% set verify_who = 'teacher:' ~ t.id %}{% set vp = t %}{% include "_verify_card.html" %}
 <div class="grid g2" style="align-items:start">
 <form method="post" class="card grid">
@@ -26,7 +29,7 @@
 <form method="post" action="/teachers/{{ t.id }}/photo" enctype="multipart/form-data" class="grid" style="gap:.5rem">
 <input type="file" name="file" accept="image/jpeg,image/png,image/webp" required><button class="btn s sm">Upload photo</button></form>
 {% if t.photo %}<form method="post" action="/teachers/{{ t.id }}/photo"><input type="hidden" name="remove" value="1"><button class="btn d sm">Remove</button></form>{% endif %}</div>
-<small style="color:var(--muted)">JPG/PNG/WEBP up to 3 MB. Teachers can also send their photo in Telegram: 👤 My profile → 📷 Change my photo.</small></div>
+<small style="color:var(--muted)">JPG/PNG/WEBP up to 3 MB. While editing is open, teachers can also send their photo in Telegram: 👤 My profile → 📷 Change my photo.</small></div>
 <div class="card"><h2>Status</h2><p>{{ badge(t.status) }} · Telegram {{ 'linked' if t.telegram_id else 'not linked' }} · {{ n }} sessions recorded · {{ n_late }} late
 {% if n %}({{ (100*n_late/n)|round|int }}%){% endif %}</p></div>
 </div></div>

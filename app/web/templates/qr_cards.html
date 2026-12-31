@@ -7,6 +7,6 @@
 <div class="qrgrid">{% for x in cards %}<div class="qrcard">
 <div style="font-weight:600;font-size:.8rem;color:#2563eb;display:flex;gap:.4rem;align-items:center;justify-content:center"><img src="{{ logo_url() }}" alt="" style="width:22px;height:22px;border-radius:5px;object-fit:contain">PPI · Student Attendance</div>
 {% if x.svg %}{{ x.svg|safe }}{% else %}<div style="height:150px;display:grid;place-items:center;color:#16a34a">✔ Linked</div>{% endif %}
-<h3>{{ x.s.name }}</h3><small>{% if x.s.seat and not x.s.telegram_id %}Enter your own information in Telegram<br>បញ្ចូលព័ត៌មានផ្ទាល់ខ្លួនក្នុង Telegram{% else %}ID {{ x.s.student_code }}{% endif %}<br>{{ c.faculty.name_en }} · Year {{ c.year }} · {{ c.name }}</small>
+<h3>{{ x.s.name }}</h3><small>{% if x.s.free_card %}Enter your own information in Telegram<br>បញ្ចូលព័ត៌មានផ្ទាល់ខ្លួនក្នុង Telegram{% else %}ID {{ x.s.student_code }}{% endif %}<br>{{ c.faculty.name_en }} · Year {{ c.year }} · {{ c.name }}</small>
 <div style="font-size:.7rem;color:#475569;margin-top:.4rem">Scan with your phone camera → open Telegram → press START<br>ស្កេនជាមួយកាមេរ៉ាទូរស័ព្ទ → បើក Telegram → ចុច START</div></div>{% endfor %}</div>
 {% endif %}{% endblock %}

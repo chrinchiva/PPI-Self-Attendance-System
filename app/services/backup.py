@@ -148,8 +148,10 @@ def backup_and_push(db: Session) -> tuple[str | None, list[tuple[str, bool, str]
 
 def test_destinations(db: Session) -> list[tuple[str, bool, str]]:
     """Writes a tiny test file to each enabled destination."""
+    import shutil
     import tempfile
-    tmp = os.path.join(tempfile.gettempdir(), "ppi-connection-test.zip")  # no "ppi_" prefix: never touched by retention
+    work = tempfile.mkdtemp(prefix="ppi-test-")  # own folder: two tests at the same moment do not disturb each other
+    tmp = os.path.join(work, "ppi-connection-test.zip")  # no "ppi_" prefix: never touched by retention
     with zipfile.ZipFile(tmp, "w") as z:
         z.writestr("test.txt", "PPI Attendance destination test")
     res = push_all(db, tmp, verify=True)
@@ -161,5 +163,5 @@ def test_destinations(db: Session) -> list[tuple[str, bool, str]]:
             httpx.delete(c["dav_url"].rstrip("/") + "/" + os.path.basename(tmp), auth=(c["dav_user"], os.getenv("WEBDAV_PASSWORD", "")), timeout=20)
     except Exception:
         pass
-    os.remove(tmp)
+    shutil.rmtree(work, ignore_errors=True)
     return res or [("(none)", False, "No extra destination is enabled")]

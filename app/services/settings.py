@@ -19,12 +19,13 @@ DEFAULTS = {
     "early_in_min": 15,
     "max_late_min": 30,
     "double_period": 1,
+    "teacher_edit": 0,
     "notify_late": 1,
     "report_daily": 0,
     "report_daily_hour": 18,
 }
 BOOL_KEYS = ("auto_approve_invited", "notify_head", "reminders_enabled", "student_default_absent", "double_period",
-             "notify_late", "report_daily")
+             "notify_late", "report_daily", "teacher_edit")
 LABELS = {
     "late_after_min": ("Late after (min)", "Teacher is marked late when checking in later than this after session start"),
     "early_end_min": ("Early end (min)", "Flag check-out earlier than this before session end"),
@@ -38,6 +39,7 @@ LABELS = {
     "reminders_enabled": ("Telegram reminders", "1 = send automatic reminders"),
     "early_in_min": ("Earliest check-in (min before start)", "A teacher can check in from this many minutes before the session starts; until then the class is hidden in Telegram. 0 = no limit"),
     "max_late_min": ("Too late - block check-in after (min)", "A teacher who arrives more than this many minutes after the session start cannot check in; head/admin are alerted. 0 = never block"),
+    "teacher_edit": ("Teachers can edit their information and classes", "1 = teachers who are not verified yet can change their own name, information and classes in Telegram; 0 = only admins can"),
     "double_period": ("Double period = one scan", "1 = when a teacher has the same class and subject in consecutive sessions, one check-in covers all of them"),
     "notify_late": ("Alert head/admin about late teachers", "1 = Telegram message to the faculty head and admins when a teacher checks in late or is blocked as too late"),
     "report_daily": ("Daily report to admins", "1 = every day send the attendance summary to admins on Telegram"),
@@ -62,6 +64,7 @@ class Rules:
     early_in_min: int = 15
     max_late_min: int = 30
     double_period: bool = True
+    teacher_edit: bool = False
     notify_late: bool = True
     report_daily: bool = False
     report_daily_hour: int = 18

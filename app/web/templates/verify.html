@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}🪪 Verify information{% endblock %}{% block body %}
+<p>Let teachers change their own information and classes, then verify them: <a href="/verify/teachers"><b>👩‍🏫 Teachers: edit & verify</b></a>.</p>
 <p>Students who signed up with a sample QR card are verified on <a href="/samples"><b>🎫 Sample students & QR</b></a>.</p>
 {% if not bot.online %}<div class="card" style="margin-bottom:1rem;border-left:4px solid var(--warn)">The bot is offline: messages wait in the queue and go out when it is back.</div>{% endif %}
 <div class="card" style="margin-bottom:1rem"><h2>How it works</h2>

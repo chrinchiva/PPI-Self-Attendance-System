@@ -17,10 +17,11 @@ from ..logging_setup import setup as setup_logging
 from ..models import (Teacher, SessionSlot, ClassGroup, Subject, TeacherAttendance, Student, SessionSurvey,
                       LeaveRequest, Campus, TimetableEntry)
 from ..seed import seed
-from ..services import report_auto, report_daily, profiles, schedule_view as sv, testmode
+from ..services import report_auto, report_daily, profiles, schedule_view as sv, teacher_self, testmode
 from ..services import (attendance as att, sessions as ss, studentatt as sa, leave, reminders, settings as cfgs, backup)
 from .i18n import tr, all_langs
 from .student import srouter
+from . import teacher_edit
 from datetime import timezone
 
 router = Router()
@@ -764,7 +765,8 @@ async def my_schedule(m: Message):
             return
         text = sv.week_text(db, sv.teacher_week(db, t.id), t.lang, f"{t.name} · {t.faculty.name_en}", ss.now_local().date(),
                             t.faculty_id, show_teacher=False)
-    await m.answer(text, parse_mode="HTML")
+        edit = teacher_edit.buttons(db, t)[1:]
+    await m.answer(text, parse_mode="HTML", reply_markup=ikb(edit) if edit else None)
 
 
 def _teacher_profile(t: Teacher) -> str:
@@ -782,7 +784,11 @@ async def my_profile(m: Message):
         if not t:
             return
         text, lang, f = _teacher_profile(t), t.lang, profiles.photo_file(t.photo)
-    kb = ikb([[btn(tr(lang, "b_photo"), "prof:photo")], [btn(tr(lang, "b_close"), "x")]])
+        no = teacher_self.why_not(db, t)
+        if no:
+            text += "\n\n" + tr(lang, no)
+        rows = teacher_edit.buttons(db, t) + ([] if no else [[btn(tr(lang, "b_photo"), "prof:photo")]])
+    kb = ikb(rows + [[btn(tr(lang, "b_close"), "x")]])
     if f:
         await m.answer_photo(FSInputFile(f), caption=text, parse_mode="HTML", reply_markup=kb)
     else:
@@ -793,7 +799,9 @@ async def my_profile(m: Message):
 async def prof_photo_ask(c: CallbackQuery, state: FSMContext):
     with SessionLocal() as db:
         t = get_teacher(db, c.from_user.id)
-        lang = t.lang if t else "km"
+        lang, no = t.lang if t else "km", teacher_self.why_not(db, t)
+    if no:
+        return await c.answer(tr(lang, no), show_alert=True)
     if t:
         await state.set_state(ProfS.photo)
         await c.message.answer(tr(lang, "ask_photo"))
@@ -818,14 +826,16 @@ async def prof_photo_save(m: Message, state: FSMContext):
         t = get_teacher(db, m.from_user.id)
         if not t:
             return await state.clear()
-        lang = t.lang
+        lang, no = t.lang, teacher_self.why_not(db, t)
+        if no:  # closed or verified in the meantime
+            await state.clear()
+            return await m.answer(tr(lang, no), reply_markup=menu_kb(lang))
         if not data:
             return await m.answer(tr(lang, "photo_bad"))
         try:
-            t.photo = profiles.save_photo("teacher", t.id, data, t.photo)
+            teacher_self.set_field(db, t, "photo", profiles.save_photo("teacher", t.id, data, t.photo))
         except ValueError:
             return await m.answer(tr(lang, "photo_bad"))
-        db.commit()
     await state.clear()
     await m.answer(tr(lang, "photo_ok"), reply_markup=menu_kb(lang))
 
@@ -880,7 +890,7 @@ def adm_view(db, t: Teacher):
         rows.append([btn("−", f"cfg:{k}:-{step}"), btn(f"{cfgs.LABELS[k][0]}: {v[k]}", "noop"), btn("+", f"cfg:{k}:{step}")])
     if camp:
         rows.append([btn("−", "camp:-10"), btn(f"Radius: {camp.radius_m:.0f} m", "noop"), btn("+", "camp:10")])
-    for k in ("auto_approve_invited", "notify_head", "reminders_enabled"):
+    for k in ("auto_approve_invited", "notify_head", "reminders_enabled", "teacher_edit"):
         rows.append([btn(f"{'✅' if v[k] else '⬜'} {cfgs.LABELS[k][0]}", f"cfgt:{k}")])
     ti = testmode.info(db)
     rows.append([btn(f"🧪 Test mode: ON until {ti['until']:%H:%M} - turn off" if ti["on"] else "🧪 Test mode: OFF - turn on for 2 h",
@@ -1040,6 +1050,7 @@ async def run(handle_signals: bool = True):
     from .outreach_bot import orouter, flush_outbox
     dp.include_router(orouter)  # verify buttons + correction text first (works for teachers and students)
     dp.include_router(srouter)  # students first (their /start + location handlers must win)
+    dp.include_router(teacher_edit.trouter)
     dp.include_router(router)
     dp.errors.register(on_error)
     await heartbeat()
