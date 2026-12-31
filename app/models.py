@@ -197,7 +197,16 @@ class Student(Base):
     left_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # day the student dropped out / graduated
     verified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # confirmed own info in Telegram
     verify_asked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # sample student (services/seats.py): "" = normal, "open" = QR card free / being filled in, "sent" = admin must verify
+    seat: Mapped[str] = mapped_column(String(8), default="")
+    seat_no: Mapped[int | None] = mapped_column(Integer, nullable=True)  # number on the printed card
+    seat_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     klass: Mapped[ClassGroup] = relationship(foreign_keys=[class_id])
+
+
+def is_real_student():
+    """SQL condition: a person, not a sample card that nobody has scanned yet."""
+    return (Student.seat == "") | Student.telegram_id.is_not(None)
 
 
 class User(Base):

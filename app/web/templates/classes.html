@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block h1 %}{{ nav.classes }}{% endblock %}{% block body %}
 <div class="card row" style="margin-bottom:1rem;border-left:4px solid var(--brand,#2563eb)"><div><b>🎓 New academic year or semester?</b><br><small>Promote classes, graduate the final year, move students who change class and mark drop-outs - attendance history is kept.</small></div><span class="sp"></span>
 <a class="btn" href="/rollover">New year / semester</a>{% if archived %}<a class="btn s" href="/classes">Show active classes</a>{% elif n_arch %}<a class="btn s" href="/classes?archived=1">Archived classes ({{ n_arch }})</a>{% endif %}</div>
-{% if not archived %}<div class="card row" style="margin-bottom:1rem"><div><b>👩‍🎓 Students of all classes (Excel)</b><br><small>One sheet per class. Fill in the students, then import everything at once. Required: ID and name.</small></div><span class="sp"></span>
+{% if not archived %}<div class="card row" style="margin-bottom:1rem"><div><b>🎫 No student list yet?</b><br><small>Create sample students for each class, print their QR cards, and let real students scan and enter their own information. You verify it.</small></div><span class="sp"></span><a class="btn" href="/samples">Sample students & QR</a></div>
+<div class="card row" style="margin-bottom:1rem"><div><b>👩‍🎓 Students of all classes (Excel)</b><br><small>One sheet per class. Fill in the students, then import everything at once. Required: ID and name.</small></div><span class="sp"></span>
 <a class="btn s sm" href="/classes/students-template.xlsx">Download template</a><a class="btn s sm" href="/classes/students-template.xlsx?data=1">Export with current students</a>
 <form method="post" action="/classes/students-import" enctype="multipart/form-data" class="row"><input type="file" name="file" accept=".xlsx" required><button class="btn">Import</button></form></div>
 <div class="card" style="margin-bottom:1rem"><form method="post" action="/classes/add" class="row">

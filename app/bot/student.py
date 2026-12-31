@@ -1,17 +1,18 @@
 """Student side of the bot: link by scanning the QR card, my attendance, location check-in."""
 import logging
+import re
 from datetime import datetime
 from aiogram import F, Router
 from aiogram.filters import CommandStart, CommandObject, Filter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, KeyboardButton
 from sqlalchemy import select
 from ..config import config
 from ..db import SessionLocal
 from ..models import Student, ClassGroup, SessionSlot, Subject
-from ..services import student_self as ssf, sessions as ss, profiles, schedule_view as sv, info_change as ic
-from .i18n import tr, all_langs
+from ..services import student_self as ssf, sessions as ss, profiles, schedule_view as sv, info_change as ic, seats
+from .i18n import T, tr, all_langs
 
 srouter = Router()
 log = logging.getLogger("ppi.bot.student")
@@ -22,6 +23,8 @@ class SFlow(StatesGroup):
 
 
 class SReg(StatesGroup):
+    name = State()  # name + code: sample students only
+    code = State()
     gender = State()
     dob = State()
     phone = State()
@@ -44,7 +47,7 @@ class IsStudent(Filter):
 def smenu(lang: str, st: Student | None = None) -> ReplyKeyboardMarkup:
     b = lambda k: KeyboardButton(text=tr(lang, k))
     rows = [[b("sb_checkin")], [b("sb_att"), b("sb_schedule")], [b("sb_profile"), b("sb_lang")], [b("b_events")]]
-    if st is not None and profiles.student_missing(st):
+    if st is not None and (st.seat or profiles.student_missing(st)):
         rows.insert(1, [b("sb_register")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
@@ -66,9 +69,10 @@ async def link_by_qr(m: Message, command: CommandObject, state: FSMContext):
         if not st:
             return await m.answer(tr("km", code) + "\n" + tr("en", code))
         cls = db.get(ClassGroup, st.class_id)
-        await m.answer(tr(st.lang, "stu_ok", name=st.name, cls=f"{cls.faculty.name_en} · Y{cls.year} · {cls.name}"),
+        await m.answer(tr(st.lang, "seat_ok" if st.seat else "stu_ok", name=st.name,
+                          cls=f"{cls.faculty.name_en} · Y{cls.year} · {cls.name}"),
                        reply_markup=smenu(st.lang, st))
-        lang, need = st.lang, bool(profiles.student_missing(st))
+        lang, need = st.lang, bool(st.seat or profiles.student_missing(st))
     if need:  # straight into registration after the first scan
         await reg_start(m, state, lang)
 
@@ -163,7 +167,9 @@ def profile_text(db, st: Student) -> str:
     cls = db.get(ClassGroup, st.class_id)
     g = profiles.GENDERS.get(st.gender or "", ("—", "—"))[1 if st.lang == "km" else 0]
     miss = profiles.student_missing(st)
-    return tr(st.lang, "sprof", name=e(st.name), code=e(st.student_code), cls=e(f"Y{cls.year} · {cls.name}"), g=g,
+    none = tr(st.lang, "seat_none")
+    return tr(st.lang, "sprof", name=none if st.seat and seats.sample_name(st) else e(st.name),
+              code=none if st.seat and seats.sample_code(st) else e(st.student_code), cls=e(f"Y{cls.year} · {cls.name}"), g=g,
               dob=f"{st.dob:%d/%m/%Y}" if st.dob else "—", phone=e(st.phone), pn=e(st.parent_name), pp=e(st.parent_phone),
               addr=e(st.address), photo=tr(st.lang, "yes") if st.photo else tr(st.lang, "no"),
               todo=tr(st.lang, "sprof_todo", x=", ".join(miss)) if miss else "")
@@ -174,7 +180,7 @@ async def my_profile(m: Message):
     from aiogram.types import FSInputFile
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
-        text, f = profile_text(db, st), profiles.photo_file(st.photo)
+        text, f, seat = profile_text(db, st), profiles.photo_file(st.photo), bool(st.seat)
         wait = ic.pending(db, st)
         if wait:
             text += "\n" + tr(st.lang, "ch_waiting", x=", ".join(ic.label(k, st.lang) for k in wait))
@@ -183,6 +189,73 @@ async def my_profile(m: Message):
         await m.answer_photo(FSInputFile(f), caption=text, parse_mode="HTML", reply_markup=kb)
     else:
         await m.answer(text, parse_mode="HTML", reply_markup=kb)
+    if seat:
+        await seat_panel(m, m.from_user.id)
+
+
+# ------------------------------------------------------------------ sample student: edit freely until the admin verifies
+SEAT_STEPS = [("name", SReg.name, "reg_name"), ("student_code", SReg.code, "reg_scode")]
+
+
+def steps_for(st: Student) -> list:
+    return (SEAT_STEPS if st.seat else []) + STEPS
+
+
+def _field_label(lang: str, field: str) -> str:
+    return tr(lang, {"name": "seat_name", "student_code": "seat_code"}[field]) if field in ("name", "student_code") else ic.label(field, lang)
+
+
+def question(st: Student, step, numbered: bool = True) -> str:
+    """Question text; the numbers follow this student's own list of steps."""
+    q = re.sub(r"^\d+\)\s*", "", tr(st.lang, step[2]))
+    return f"{[s[0] for s in steps_for(st)].index(step[0]) + 1}) {q}" if numbered else q
+
+
+def seat_view(st: Student) -> tuple[str, InlineKeyboardMarkup]:
+    miss = seats.missing(st)
+    text = tr(st.lang, "seat_todo", x=", ".join(_field_label(st.lang, f) for f in miss)) if miss else \
+        tr(st.lang, "seat_wait" if st.seat == "sent" else "seat_check")
+    b = [InlineKeyboardButton(text=("⚠️ " if f in miss else "✏️ ") + _field_label(st.lang, f), callback_data=f"se:{f}")
+         for f, _, _ in steps_for(st)]
+    rows = [b[i:i + 2] for i in range(0, len(b), 2)]
+    if not miss and st.seat != "sent":
+        rows.insert(0, [InlineKeyboardButton(text=tr(st.lang, "b_seat_send"), callback_data="se:send")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def seat_panel(m: Message, tg_id: int):
+    with SessionLocal() as db:
+        st = get_student(db, tg_id)
+        if st is None or not st.seat:
+            return
+        text, kb = seat_view(st)
+    await m.answer(text, reply_markup=kb)
+
+
+@srouter.callback_query(F.data.startswith("se:"))
+async def seat_cb(c: CallbackQuery, state: FSMContext):
+    what = c.data[3:]
+    with SessionLocal() as db:
+        st = get_student(db, c.from_user.id)
+        if st is None:
+            return await c.answer()
+        if st.status != "active":
+            return await c.answer(tr(st.lang, "stu_left"), show_alert=True)
+        if not st.seat:  # verified in the meantime
+            return await c.answer(tr(st.lang, "reg_locked"), show_alert=True)
+        lang = st.lang
+        if what == "send":
+            await state.clear()
+            text, kb = (tr(lang, "seat_sent"), smenu(lang, st)) if seats.send(db, st) else seat_view(st)
+        else:
+            step = next((x for x in steps_for(st) if x[0] == what), None)
+            if step is None:
+                return await c.answer()
+            await state.set_state(step[1])
+            await state.update_data(one=True)
+            text, kb = question(st, step, numbered=False), ask_kb(lang, what, skip=False)
+    await c.message.answer(text, reply_markup=kb)
+    await c.answer()
 
 
 def _step_kb(lang: str, *extra: list) -> ReplyKeyboardMarkup:
@@ -211,27 +284,36 @@ STEPS = [("gender", SReg.gender, "reg_gender"), ("dob", SReg.dob, "reg_dob"), ("
 
 def next_step(st: Student, after: str | None = None):
     """Next step after field `after`. Once registered / verified, filled fields are locked and skipped."""
-    names = [f for f, _, _ in STEPS]
-    for step in STEPS[names.index(after) + 1 if after else 0:]:
+    steps = steps_for(st)
+    names = [f for f, _, _ in steps]
+    for step in steps[names.index(after) + 1 if after in names else 0:]:
         if not (ic.locked(st) and getattr(st, step[0])):
             return step
     return None
 
 
 async def _advance(m: Message, state: FSMContext, after: str | None = None):
+    one = bool((await state.get_data()).get("one"))  # only this field was asked (sample student correcting something)
     with SessionLocal() as db:
         st = get_student(db, m.from_user.id)
-        lang, step = st.lang, next_step(st, after)
+        lang, step, seat = st.lang, None if one else next_step(st, after), bool(st.seat)
         text, kb = profile_text(db, st), smenu(st.lang, st)
+        ask = question(st, step) if step else ""
     if step is None:
         await state.clear()
+        if seat:
+            await m.answer(text, parse_mode="HTML", reply_markup=kb)
+            return await seat_panel(m, m.from_user.id)
         return await m.answer(tr(lang, "reg_done") + "\n\n" + text, parse_mode="HTML", reply_markup=kb)
     await state.set_state(step[1])
-    await m.answer(tr(lang, step[2]), reply_markup=ask_kb(lang, step[0]))
+    await m.answer(ask, reply_markup=ask_kb(lang, step[0], skip=step[0] != "name"))
 
 
 async def reg_start(m: Message, state: FSMContext, lang: str):
-    await m.answer(tr(lang, "reg_intro", n=7))
+    with SessionLocal() as db:
+        n = len(steps_for(get_student(db, m.from_user.id)))
+    await state.clear()
+    await m.answer(tr(lang, "reg_intro", n=n))
     await _advance(m, state)
 
 
@@ -243,6 +325,9 @@ async def reg_begin(m: Message, state: FSMContext):
         if ic.locked(st) and not profiles.student_missing(st):  # an old keyboard may still show the button
             await state.clear()
             return await m.answer(tr(lang, "reg_locked"), reply_markup=smenu(lang, st))
+        if st.seat and not seats.missing(st):  # everything is there: check, correct or send
+            await state.clear()
+            return await seat_panel(m, m.from_user.id)
     await reg_start(m, state, lang)
 
 
@@ -253,7 +338,7 @@ def _save(tg_id: int, **kw) -> Student:
         for k, v in kw.items():
             if not (lock and getattr(st, k)):  # locked: only empty fields may be filled in directly
                 setattr(st, k, v)
-        if not profiles.student_missing(st) and not st.registered_at:
+        if not st.seat and not profiles.student_missing(st) and not st.registered_at:
             st.registered_at = ss.now_local()
         db.commit()
         return st
@@ -263,6 +348,31 @@ def _lang(tg_id: int) -> str:
     with SessionLocal() as db:
         st = get_student(db, tg_id)
         return st.lang if st else "km"
+
+
+def _menu_text(v: str) -> bool:
+    return any(v == x for lang in T.values() for x in lang.values())
+
+
+@srouter.message(SReg.name, F.text)
+async def reg_name(m: Message, state: FSMContext):
+    lang = _lang(m.from_user.id)
+    name = None if _menu_text(m.text) else seats.clean_name(m.text)
+    if not name:
+        return await m.answer(tr(lang, "name_bad"))
+    _save(m.from_user.id, name=name)  # ignored when an admin verified in the meantime
+    await _advance(m, state, "name")
+
+
+@srouter.message(SReg.code, F.text)
+async def reg_code(m: Message, state: FSMContext):
+    if not _skip(m):
+        with SessionLocal() as db:
+            st = get_student(db, m.from_user.id)
+            lang, r = st.lang, "ok" if not st.seat else seats.set_code(db, st, m.text)
+        if r != "ok":
+            return await m.answer(tr(lang, r))
+    await _advance(m, state, "student_code")
 
 
 @srouter.message(SReg.gender, F.text)

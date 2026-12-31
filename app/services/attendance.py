@@ -66,6 +66,11 @@ def check_in(db: Session, teacher: Teacher, *, class_id: int, subject_id: int, s
     if slot.id in taken:  # this session (or the double period containing it) is already recorded
         return Result(False, "already_open" if taken[slot.id].status == "open" else "duplicate", record=taken[slot.id])
 
+    # too early: the check-in window is not open yet (stops starting an afternoon class in the morning by mistake)
+    opens = None if test else ss.early_until(slot, now, rules.early_in_min)
+    if opens:
+        return Result(False, "too_early", extra={"opens": opens, "start": slot.start})
+
     # double period: one scan covers the following sessions of the same class + subject
     blk = ss.block_slots(db, teacher.id, class_id, subject_id, now.date(), slot) if rules.double_period else [slot]
     # too late: a session cannot be started more than max_late_min after its start; in a double period the

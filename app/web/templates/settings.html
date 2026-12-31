@@ -55,8 +55,11 @@
 <div class="row" style="align-items:flex-end"><label class="f">Keep last (copies)<input class="inp" type="number" name="keep" value="{{ dest.keep }}" min="1" max="365" style="width:100px"></label><button class="btn">Save destinations</button></div></form>
 <div class="row" style="margin-top:.8rem"><form method="post" action="/settings/backup/test"><button class="btn s">Test destinations</button></form>
 <form method="post" action="/settings/backup/now"><button class="btn">{{ icon('download') }} Backup now</button></form></div>
-<table class="tbl" style="margin-top:1rem"><thead><tr><th>File</th><th>Size</th><th>Created</th></tr></thead><tbody>
-{% for f,sz,at in backups %}<tr><td><a href="/backups/{{ f }}">{{ f }}</a></td><td>{{ (sz/1024)|round|int }} KB</td><td>{{ at }}</td></tr>{% else %}<tr><td colspan="3" class="empty">No backups yet.</td></tr>{% endfor %}</tbody></table></div></section>
+<div class="card" style="margin-top:1rem"><h2>Restore old data</h2>
+<p style="color:var(--muted)">Moved to a new computer, or need to go back? Choose a backup <b>.zip</b> file here, or press <b>Restore</b> next to a backup in the list. You see what is inside and confirm before anything changes.</p>
+<form method="post" action="/settings/backup/upload" enctype="multipart/form-data" class="row"><input class="inp" type="file" name="file" accept=".zip" required style="max-width:380px"><button class="btn s">Import backup zip</button></form></div>
+<table class="tbl" style="margin-top:1rem"><thead><tr><th>File</th><th>Size</th><th>Created</th><th></th></tr></thead><tbody>
+{% for f,sz,at in backups %}<tr><td><a href="/backups/{{ f }}" title="Download">{{ f }}</a></td><td>{{ (sz/1024)|round|int }} KB</td><td>{{ at }}</td><td style="text-align:right"><a class="btn s" href="/settings/backup/restore/{{ f }}">Restore</a></td></tr>{% else %}<tr><td colspan="4" class="empty">No backups yet.</td></tr>{% endfor %}</tbody></table></div></section>
 
 
 <section class="pane" id="test"><div class="grid g2" style="align-items:start">

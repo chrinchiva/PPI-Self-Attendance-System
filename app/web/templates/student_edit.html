@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% from "_ui.html" import week_table, avatar %}{% block h1 %}{{ s.name }} · {{ s.student_code }}{% endblock %}{% block body %}
-{% if missing %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Registration incomplete - missing: <b>{{ missing|join(', ') }}</b>.
+{% if s.seat %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem"><b>🎫 Sample student, card {{ s.seat_no }}.</b> {% if not s.telegram_id %}Nobody has scanned this card yet.{% elif s.seat=='sent' %}Waiting for you to verify on <a href="/samples">Sample students & QR</a>.{% else %}The student is still filling in their information.{% endif %} They can change it until an admin verifies it.</div>
+{% elif missing %}<div class="card" style="border-left:4px solid var(--warn);margin-bottom:1rem">Registration incomplete - missing: <b>{{ missing|join(', ') }}</b>.
 {% if s.telegram_id %}The student can finish it in Telegram (📝 Complete registration), or fill it in here.{% else %}The student has not scanned their QR card yet.{% endif %}</div>
 {% elif s.registered_at %}<div class="card" style="border-left:4px solid var(--ok);margin-bottom:1rem">Registration complete ({{ s.registered_at.strftime('%Y-%m-%d') }}).</div>{% endif %}
 {% set verify_who = 'student:' ~ s.id %}{% set vp = s %}{% include "_verify_card.html" %}

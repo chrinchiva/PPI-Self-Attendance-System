@@ -120,6 +120,24 @@ def current_slot(db: Session, now: datetime, early_min: int = 15) -> SessionSlot
     return None
 
 
+def early_until(slot: SessionSlot, now: datetime, early_min: int) -> datetime | None:
+    """When check-in for this slot opens, if that is still in the future (early_min 0 = no limit)."""
+    opens = slot_bounds(slot, now.date())[0] - timedelta(minutes=early_min)
+    return opens if early_min and now < opens else None
+
+
+def start_state(first: SessionSlot, last: SessionSlot, now: datetime, early_min: int, max_late_min: int) -> str:
+    """Can a session (or double period first..last) that has no record yet be started?
+    early = not open yet, now = yes, late = check-in closed but still running, over = finished."""
+    if early_until(first, now, early_min):
+        return "early"
+    if now >= slot_bounds(last, now.date())[1]:
+        return "over"
+    if max_late_min and now > slot_bounds(last, now.date())[0] + timedelta(minutes=max_late_min):
+        return "late"
+    return "now"
+
+
 def calc_late(slot_start: datetime, start: datetime, late_after_min: int | None = None) -> tuple[bool, int]:
     limit = config.late_after_min if late_after_min is None else late_after_min
     delta = int((start - slot_start).total_seconds() // 60)

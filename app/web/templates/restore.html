@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% from "_ui.html" import icon %}{% block h1 %}Restore backup{% endblock %}{% block body %}
+<div class="card" style="max-width:680px;border-left:4px solid var(--danger)">
+<h2 style="margin-top:0">Restore {{ zip_name }}?</h2>
+<p><b>This replaces all current data with the data in this backup.</b> The two are not merged: anything entered after the backup was made is removed.</p>
+<table class="tbl"><thead><tr><th></th><th>Now</th><th>In this backup</th></tr></thead><tbody>
+{% for k, v in info.counts.items() %}<tr><td>{{ k }}</td><td>{{ now[k] }}</td><td><b>{{ v }}</b></td></tr>{% endfor %}
+<tr><td>Photos in the zip</td><td></td><td><b>{{ info.photos }}</b></td></tr></tbody></table>
+<ul style="color:var(--muted);font-size:.92rem">
+<li>The current data is backed up first, so you can go back from the same list.</li>
+<li>You are signed out afterwards. Sign in with a login <b>from this backup</b>: <b>{{ info.users|join(', ') }}</b>, with the password used at that time.</li>
+<li>The bot token, WebDAV password and logo are not in a backup and stay as they are now.</li></ul>
+<form method="post" action="/settings/backup/restore/{{ zip_name }}" class="grid" style="gap:.8rem">
+<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="keep_login" value="1"> Also keep my current login ({{ user.username }}) - choose this if you forgot the old password</label>
+<label class="f" style="max-width:320px">Your current password<input class="inp" type="password" name="password" autocomplete="current-password" required></label>
+<label style="display:flex;gap:.5rem;align-items:center"><input type="checkbox" name="sure" value="1" required> Replace the current data with this backup</label>
+<div class="row"><button class="btn d">Restore this backup</button><a class="btn s" href="/settings#backup">Cancel</a></div></form></div>{% endblock %}

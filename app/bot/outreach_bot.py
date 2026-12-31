@@ -97,9 +97,14 @@ async def change_cb(c: CallbackQuery, state: FSMContext):
         k, p = _person(db, c.from_user.id)
         if k != "student":
             return await c.answer(tr(p.lang if p else "km", "vf_not_you"), show_alert=True)
-        lang, pid, active = p.lang, p.id, p.status == "active"
+        lang, pid, active, seat = p.lang, p.id, p.status == "active", bool(p.seat)
     if not active:
         return await c.answer(tr(lang, "stu_left"), show_alert=True)
+    if seat:  # sample student, not verified yet: change it directly, no request needed
+        from .student import seat_panel
+        await state.clear()
+        await seat_panel(c.message, c.from_user.id)
+        return await c.answer()
     what = c.data[3:]
     if what == "menu":
         await c.message.answer(tr(lang, "ch_pick"), reply_markup=_fields_kb(lang))

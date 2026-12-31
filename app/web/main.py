@@ -23,12 +23,12 @@ from ..logging_setup import setup as setup_logging
 from ..models import (Faculty, Teacher, ClassGroup, Subject, Student, Campus, SessionSlot, TimetableEntry, Holiday,
                       TeacherAttendance, AuditLog, User, StudentAttendance, SessionSurvey, LeaveRequest)
 from ..seed import seed
-from ..services import sessions as ss, settings as cfgs, studentatt as sa, leave as lv, schedule_io, backup, student_self as ssf
+from ..services import sessions as ss, settings as cfgs, studentatt as sa, leave as lv, schedule_io, backup, restore, student_self as ssf
 from datetime import timezone
 from ..version import VERSION
 from .. import paths
 from ..services import updates as upd, reports as rp, telegram_send as tgs, purge
-from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io, student_io, info_change as ic
+from ..services import profiles as prof, schedule_view as sv, report_daily as rd, testmode, setup_guide as guide, teacher_io, rollover as ro, outreach as orc, subject_io, student_io, info_change as ic, seats
 from ..models import CalendarEvent, InfoFix
 from .i18n import NAV
 from .security import hash_password, verify_password
@@ -587,6 +587,82 @@ def class_qr_cards(request: Request, cid: int, linked: int = 0, user: User = Dep
         cards.append({"s": st, "svg": _qr_svg(url) if url else None})
     db.commit()
     return render(request, "qr_cards.html", user, db, c=c, cards=cards, bu=bu, linked=linked)
+
+
+# ---------------- sample students: QR cards that real students fill in ----------------
+@app.get("/samples")
+def samples_page(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    return render(request, "samples.html", user, db, rows=seats.overview(db), waiting=seats.waiting(db), filling=seats.filling(db),
+                  class_label=ro.label, fp=seats.fingerprint, miss=seats.missing, sample_code=seats.sample_code,
+                  max_n=seats.MAX_PER_CLASS)
+
+
+@app.post("/samples/create")
+async def samples_create(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    form = await request.form()
+    want = {int(k[2:]): int(v) for k, v in form.items() if k.startswith("n_") and k[2:].isdigit() and str(v).isdigit() and int(v)}
+    made = {cid: seats.create(db, cid, n) for cid, n in want.items()}
+    total = sum(made.values())
+    if total:
+        audit(db, user, "create", "student", None, f"sample cards {', '.join(f'class={c}:{n}' for c, n in made.items())}"[:400])
+        db.commit()
+    short = sum(want.values()) - total
+    flash(request, (f"{total} sample student(s) created in {sum(1 for n in made.values() if n)} class(es). Now print the QR cards." if total
+                    else "Nothing created: enter a number for at least one class.")
+          + (f" {short} not created: a class can have at most {seats.MAX_PER_CLASS} free cards." if short else ""), not total)
+    return go(_safe_back(str(form.get("back") or "/samples"), "/samples"))
+
+
+@app.post("/samples/{cid}/delete-free")
+def samples_delete_free(request: Request, cid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    n = seats.delete_free(db, cid)
+    audit(db, user, "delete", "student", None, f"class={cid} {n} unused sample cards")
+    db.commit()
+    flash(request, f"{n} unused card(s) deleted")
+    return go("/samples")
+
+
+@app.post("/samples/verify")
+async def samples_verify(request: Request, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    done, changed = [], 0
+    for v in (await request.form()).getlist("pick"):
+        sid, _, fp = str(v).partition(":")
+        st = db.get(Student, int(sid)) if sid.isdigit() else None
+        if st is None or not st.seat:
+            continue
+        if seats.fingerprint(st) != fp or not seats.verify(db, st):
+            changed += 1
+        else:
+            done.append(st.id)
+    if done:
+        audit(db, user, "update", "student", None, f"verified sample students {done[:50]}")
+        db.commit()
+    flash(request, f"{len(done)} student(s) verified and locked"
+          + (f" · {changed} changed their information while you were looking: check them again" if changed else ""), not done)
+    return go("/samples")
+
+
+@app.post("/samples/{sid}/back")
+def samples_back(request: Request, sid: int, reason: str = Form(""), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    ok = bool(st) and seats.send_back(db, st, reason)
+    if ok:
+        audit(db, user, "update", "student", sid, "sample sent back")
+        db.commit()
+    flash(request, "Sent back - the student is told in Telegram" if ok else "This student is no longer waiting", not ok)
+    return go("/samples")
+
+
+@app.post("/samples/{sid}/clear")
+def samples_clear(request: Request, sid: int, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    st = db.get(Student, sid)
+    who = f"{st.student_code} {st.name}" if st else ""
+    new = seats.clear(db, st) if st else None
+    if new:
+        audit(db, user, "delete", "student", sid, f"sample card cleared: {who}")
+        db.commit()
+    flash(request, f"Card {new.seat_no} is free again. Print its new QR." if new else "Already verified: use Delete student instead", not new)
+    return go("/samples")
 
 
 @app.get("/students/{sid}/qr.svg")
@@ -1452,6 +1528,65 @@ def backup_dest_test(request: Request, user: User = Depends(need_user), db: Sess
     bad = [f"{n}: {m}" for n, ok, m in res if not ok]
     flash(request, ("Test failed - " + "; ".join(bad)) if bad else "Test OK: " + ", ".join(n for n, _, _ in res), bool(bad))
     return go("/settings#backup")
+
+
+@app.post("/settings/backup/upload")
+def backup_upload(request: Request, file: UploadFile = File(), user: User = Depends(need_user), db: Session = Depends(get_db)):
+    """An old backup from another computer: check it, add it to the list, then ask for confirmation."""
+    try:
+        name = restore.store_upload(file.file)
+    except restore.BadBackup as e:
+        flash(request, str(e), True)
+        return go("/settings#backup")
+    audit(db, user, "import", "backup", None, f"uploaded {name}")
+    db.commit()
+    return go(f"/settings/backup/restore/{name}")
+
+
+def _restore_source(db: Session, name: str) -> tuple[str, str]:
+    live = restore.live_path(db)
+    if not live:
+        raise restore.BadBackup("Restore only works with the SQLite database")
+    if name not in [b[0] for b in backup.list_backups()]:  # whitelist: no path traversal
+        raise restore.BadBackup("This backup is not in the list any more")
+    return os.path.join(backup.BACKUP_DIR, name), live
+
+
+@app.get("/settings/backup/restore/{name}")
+def restore_page(request: Request, name: str, user: User = Depends(need_user), db: Session = Depends(get_db)):
+    try:
+        path, live = _restore_source(db, name)
+        info = restore.inspect_zip(path)
+    except restore.BadBackup as e:
+        flash(request, str(e), True)
+        return go("/settings#backup")
+    return render(request, "restore.html", user, db, zip_name=name, info=info, now=restore.live_counts(live))
+
+
+@app.post("/settings/backup/restore/{name}")
+def restore_run(request: Request, name: str, password: str = Form(""), sure: str = Form(""), keep_login: str = Form(""),
+                user: User = Depends(need_user), db: Session = Depends(get_db)):
+    if not sure or not verify_password(password, user.password_hash):
+        flash(request, "Nothing was changed: " + ("wrong password" if sure else "tick the box to confirm"), True)
+        return go(f"/settings/backup/restore/{name}")
+    login = (user.username, user.password_hash)
+    try:
+        path, live = _restore_source(db, name)
+        db.close()  # end this request's own read transaction first
+        info = restore.restore(path, live, login if keep_login else None)
+    except restore.BadBackup as e:
+        flash(request, str(e), True)
+        return go("/settings#backup")
+    db.add(AuditLog(at=ss.now_local(), actor=f"web:{login[0]}", action="restore", entity="system", entity_id=None,
+                    detail=f"restored {name}; previous data: {info['safety']}"))
+    db.commit()
+    log.warning("Backup %s restored by %s, previous data in %s", name, login[0], info["safety"])
+    lang = request.session.get("lang", "en")
+    request.session.clear()  # user ids may belong to someone else in the restored data
+    request.session["lang"] = lang
+    flash(request, f"Backup restored. Sign in with a login from that backup. Previous data: {info['safety']}"
+          + (f" ({info['photo_errors']} photo(s) could not be copied)" if info["photo_errors"] else ""), bool(info["photo_errors"]))
+    return go("/login")
 
 
 @app.get("/backups/{name}")

@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..models import is_real_student
 from ..models import Announcement, ClassGroup, Faculty, InfoFix, Outbox, Student, Teacher
 from . import profiles as prof, sessions as ss
 
@@ -161,7 +162,8 @@ def verify_targets(db: Session, who: str, only_unverified: bool = True) -> list[
         s = db.get(Student, n)
         return [("student", s)] if s and s.telegram_id else []
     people = audience_people(db, who)
-    return [(k, p) for k, p in people if not (only_unverified and p.verified_at)]
+    return [(k, p) for k, p in people if not (only_unverified and p.verified_at)
+            and not getattr(p, "seat", "")]  # sample students are verified by the admin
 
 
 def confirm(db: Session, kind: str, pid: int, tg_id: int, now: datetime | None = None):
@@ -200,7 +202,7 @@ def verify_stats(db: Session) -> dict:
                 "linked": db.scalar(base.where(model.telegram_id.is_not(None))) or 0,
                 "asked": db.scalar(base.where(model.verify_asked_at.is_not(None))) or 0,
                 "verified": db.scalar(base.where(model.verified_at.is_not(None))) or 0}
-    return {"teachers": one(Teacher), "students": one(Student, (Student.status == "active",)),
+    return {"teachers": one(Teacher), "students": one(Student, (Student.status == "active", is_real_student())),
             "fixes_open": db.scalar(select(func.count()).select_from(InfoFix).where(InfoFix.status == "open")) or 0}
 
 

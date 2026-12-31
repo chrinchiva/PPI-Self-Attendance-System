@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% from "_ui.html" import badge %}{% block h1 %}🪪 Verify information{% endblock %}{% block body %}
+<p>Students who signed up with a sample QR card are verified on <a href="/samples"><b>🎫 Sample students & QR</b></a>.</p>
 {% if not bot.online %}<div class="card" style="margin-bottom:1rem;border-left:4px solid var(--warn)">The bot is offline: messages wait in the queue and go out when it is back.</div>{% endif %}
 <div class="card" style="margin-bottom:1rem"><h2>How it works</h2>
 <p>The bot sends each person <b>their own</b> stored information with two buttons: <b>✅ Correct</b> or <b>✏️ Something is wrong</b>. "Wrong" lets them type the correction - it appears below and the admins get a Telegram note. Only people who linked Telegram can be asked. Check any single person on their edit page.</p></div>

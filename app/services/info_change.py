@@ -27,8 +27,8 @@ def label(field: str, lang: str = "en") -> str:
 
 
 def locked(st: Student) -> bool:
-    """Registration finished or information confirmed: filled fields can only change through an approved request."""
-    return bool(st.registered_at or st.verified_at)
+    """A sample student stays editable until an admin verifies it. Others: registration finished or information confirmed: filled fields can only change through an approved request."""
+    return not st.seat and bool(st.registered_at or st.verified_at)
 
 
 def parse_value(field: str, text: str) -> str | None:

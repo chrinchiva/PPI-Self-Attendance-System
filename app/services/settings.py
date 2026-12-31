@@ -16,6 +16,7 @@ DEFAULTS = {
     "notify_head": 1,
     "reminders_enabled": 1,
     "student_default_absent": 0,
+    "early_in_min": 15,
     "max_late_min": 30,
     "double_period": 1,
     "notify_late": 1,
@@ -35,6 +36,7 @@ LABELS = {
     "auto_approve_invited": ("Auto-approve invited teachers", "1 = teacher joining via invite link is approved immediately"),
     "notify_head": ("Notify faculty head", "1 = tell the head when a teacher is missing/leave requested"),
     "reminders_enabled": ("Telegram reminders", "1 = send automatic reminders"),
+    "early_in_min": ("Earliest check-in (min before start)", "A teacher can check in from this many minutes before the session starts; until then the class is hidden in Telegram. 0 = no limit"),
     "max_late_min": ("Too late - block check-in after (min)", "A teacher who arrives more than this many minutes after the session start cannot check in; head/admin are alerted. 0 = never block"),
     "double_period": ("Double period = one scan", "1 = when a teacher has the same class and subject in consecutive sessions, one check-in covers all of them"),
     "notify_late": ("Alert head/admin about late teachers", "1 = Telegram message to the faculty head and admins when a teacher checks in late or is blocked as too late"),
@@ -57,6 +59,7 @@ class Rules:
     notify_head: bool
     reminders_enabled: bool
     student_default_absent: bool = False
+    early_in_min: int = 15
     max_late_min: int = 30
     double_period: bool = True
     notify_late: bool = True

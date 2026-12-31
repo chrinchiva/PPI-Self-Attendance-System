@@ -42,7 +42,7 @@ Telegram's location button can be spoofed with fake-GPS apps. Mitigations: fresh
 and same-coordinate flags, distance shown on the dashboard/map. Stronger options later: Mini App with browser geolocation, rotating QR.
 
 ## Tests
-`python -m pytest -q`  (110 tests)
+`python -m pytest -q`  (144 tests)
 
 ## M3.1 additions
 - **Classes have a Year (1-6)** and are grouped by faculty; **subjects belong to faculty + year** (or "All years"). The timetable only offers subjects that match the class's faculty and year.
@@ -69,6 +69,8 @@ See `RELEASING.md` to build and publish versions.
 ## v3.4 - Double periods, too-late rule, profiles, academic calendar, daily report
 - **Double period = one scan**: same teacher + class + subject in consecutive sessions (e.g. Morning 1 + 2) -> the teacher checks in once; the record covers both sessions, check-out/auto-close/reports use the end of the 2nd session. Switch off in Settings -> Rules.
 - **Too late = blocked**: more than 30 min (Settings -> Rules -> *Too late*) after the start, check-in is refused and head/admins are alerted. In a double period the teacher can still start the 2nd part. Admins can add a manual record with a reason.
+- **Sample students** (Classes -> *Sample students & QR*): set a number of QR cards per class (Student 1..N), print them, and real students scan one and enter their own name, ID, phone, photo... They can change it until an admin verifies it; then it is locked. Cards nobody scanned are not counted in attendance.
+- **Early check-in limit**: a class can be started from 15 min before its start (Settings -> Rules -> *Earliest check-in*, 0 = no limit). In Telegram the teacher sees only the class to start now (👉) or being taught; **📋 View all today's classes** / **🙈 Hide other classes** switches to the whole day.
 - **On time / late alerts**: reminder before the session, "starts now", "you are late", last call 5 min before check-in closes, "missed". The check-in reply says 🟢 on time or ⚠️ late N min, and the faculty head + admins get late / blocked alerts.
 - **Teacher profile**: gender, date of birth, email, address, position, degree, specialty, hire date, note, photo (web upload, or the teacher sends it in Telegram via 👤 My profile).
 - **Student registration**: after scanning the QR card the bot asks gender, date of birth, phone, parent/guardian, parent phone, address and a photo (steps can be skipped; **📝 Complete registration** to finish later). Admins can edit everything on the student page or import it from Excel (extra columns).
@@ -91,4 +93,5 @@ See `RELEASING.md` to build and publish versions.
 - **Subjects**: sample Excel template, export (all or one department), import (same faculty + year + subject is updated, not duplicated), optional subject code and Khmer name, department chips with counts, search by name / Khmer name / code, move a subject to another department.
 - **One-file timetable import**: the timetable import also accepts sheets *Sessions* (times), *Teachers* (new people), *Classes* (faculty, year, group, shift) and *Subjects* in the same workbook, applied together with *Schedule* in one transaction (all-or-nothing). Joint classes (one teacher, same subject and room, several groups at once) are allowed. `tools/ppi_timetable_to_import.py` converts PPI's printed teacher timetables (Year 1 + Years 2-5) into such a file, with *Review* (automatic decisions) and *Conflicts* (rows to fix by hand) sheets.
 - **Student import for all classes** (Classes page): one Excel file with a sheet per active class. Download the empty template or the current data, fill it in and import it in one go.
+- **Restore old data** (Settings -> Backup): import a backup `.zip` from another computer or pick one from the list. It is checked first, the current data is backed up, then everything is replaced in one step.
 - **Student change requests**: after registration (or once verified) students cannot overwrite their information. In the bot, *My profile -> Request a change* sends one new value (gender, date of birth, phone, parent, address, email, photo); an admin approves or rejects it in Verify Info -> Corrections and the student is told. ID, name and class are admin-only. Changing any verified information, by anyone, removes the *Verified* mark (class moves and photos do not).

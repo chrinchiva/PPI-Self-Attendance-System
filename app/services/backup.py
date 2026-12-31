@@ -1,6 +1,6 @@
 """Local backup: consistent SQLite snapshot + profile photos in one zip, keep last N; optional copies to a folder / WebDAV.
 
-Zip layout: ppi_attendance.db, photos/<file>. To restore, put the database in data/ and the photos in data/photos/."""
+Zip layout: ppi_attendance.db, photos/<file>. restore.py puts it back."""
 import os
 import sqlite3
 import zipfile
@@ -16,12 +16,14 @@ def _db_path() -> str | None:
     return u.replace("sqlite:///", "") if u.startswith("sqlite") else None
 
 
-def backup_now(keep: int = 30) -> str | None:
-    path = _db_path()
+def backup_now(keep: int = 30, path: str | None = None) -> str | None:
+    path = path or _db_path()
     if not path or not os.path.exists(path):
         return None
     os.makedirs(BACKUP_DIR, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if os.path.exists(f"{BACKUP_DIR}/ppi_{stamp}.zip"):  # two in one second: never overwrite
+        stamp += datetime.now().strftime("_%f")
     snap = f"{BACKUP_DIR}/snap_{stamp}.db"
     src, dst = sqlite3.connect(path), sqlite3.connect(snap)
     with dst:
@@ -84,19 +86,48 @@ def _push_folder(src: str, folder: str, keep: int) -> tuple[bool, str]:
     return True, f"copied to {folder}"
 
 
-def _push_webdav(src: str, url: str, user: str) -> tuple[bool, str]:
+DAV_HELP = {401: "wrong user or password", 403: "this user may not write there (check the folder and WebDAV permission)",
+            404: "folder not found - check the path in the URL", 405: "this address is not a WebDAV folder",
+            409: "folder not found - create it on the NAS first", 413: "the server refuses files this large",
+            507: "the NAS is full"}
+
+
+def share_link(url: str) -> bool:
+    """Synology share / QuickConnect links are web pages for a browser: they can never receive a backup."""
+    u = httpx.URL(url)
+    return u.host in ("gofile.me", "quickconnect.to") or u.host.endswith((".gofile.me", ".quickconnect.to")) \
+        or u.path.startswith("/sharing/")
+
+
+def _push_webdav(src: str, url: str, user: str, verify: bool = False) -> tuple[bool, str]:
+    """verify: read the file back and compare (used by the test button)."""
     if not url.startswith(("http://", "https://")):
         return False, "WebDAV URL must start with http:// or https://"
-    target = url.rstrip("/") + "/" + os.path.basename(src)
+    auth = (user, os.getenv("WEBDAV_PASSWORD", ""))
     try:
+        if share_link(url):  # checked first, so the password is never sent there
+            return False, ("this is a share / QuickConnect link (a web page), not a WebDAV address. Use "
+                           "http://NAS-IP:5005/folder  or  https://name.synology.me:5006/folder")
+        target = url.rstrip("/") + "/" + os.path.basename(src)
         with open(src, "rb") as f:
-            r = httpx.put(target, content=f.read(), auth=(user, os.getenv("WEBDAV_PASSWORD", "")), timeout=120, follow_redirects=True)
-    except httpx.HTTPError as e:
+            data = f.read()
+        r = httpx.put(target, content=data, auth=auth, timeout=120)
+        if r.is_redirect:
+            return False, "the server redirects to another address - enter the final WebDAV address"
+        if r.status_code not in (200, 201, 204):
+            return False, f"server answered {r.status_code}" + (f": {DAV_HELP[r.status_code]}" if r.status_code in DAV_HELP else "")
+        if r.status_code == 200 and "text/html" in r.headers.get("content-type", ""):
+            return False, "the server answered with a web page, so nothing was saved - this is not a WebDAV address"
+        if verify:
+            back = httpx.get(target, auth=auth, timeout=30)
+            if back.status_code != 200 or back.content != data:
+                return False, "the server accepted the file but it could not be read back"
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
         return False, f"network error ({e.__class__.__name__})"
-    return (True, "uploaded") if r.status_code in (200, 201, 204) else (False, f"server answered {r.status_code}")
+    return True, "uploaded"
 
 
-def push_all(db: Session, src: str) -> list[tuple[str, bool, str]]:
+def push_all(db: Session, src: str, verify: bool = False) -> list[tuple[str, bool, str]]:
     """Copy a finished backup zip to every enabled extra destination. Never raises."""
     c, out = dest_cfg(db), []
     try:
@@ -106,7 +137,7 @@ def push_all(db: Session, src: str) -> list[tuple[str, bool, str]]:
     if c["folder_on"]:
         out.append(("Folder / NAS / Google Drive", *_push_folder(src, c["folder"], keep)))
     if c["dav_on"]:
-        out.append(("WebDAV (Synology)", *_push_webdav(src, c["dav_url"], c["dav_user"])))
+        out.append(("WebDAV (Synology)", *_push_webdav(src, c["dav_url"], c["dav_user"], verify)))
     return out
 
 
@@ -121,12 +152,12 @@ def test_destinations(db: Session) -> list[tuple[str, bool, str]]:
     tmp = os.path.join(tempfile.gettempdir(), "ppi-connection-test.zip")  # no "ppi_" prefix: never touched by retention
     with zipfile.ZipFile(tmp, "w") as z:
         z.writestr("test.txt", "PPI Attendance destination test")
-    res = push_all(db, tmp)
+    res = push_all(db, tmp, verify=True)
     c = dest_cfg(db)
     try:  # clean up the test file again (best effort)
         if c["folder_on"] and c["folder"]:
             os.remove(os.path.join(c["folder"], os.path.basename(tmp)))
-        if c["dav_on"] and c["dav_url"]:
+        if c["dav_on"] and c["dav_url"] and not share_link(c["dav_url"]):
             httpx.delete(c["dav_url"].rstrip("/") + "/" + os.path.basename(tmp), auth=(c["dav_user"], os.getenv("WEBDAV_PASSWORD", "")), timeout=20)
     except Exception:
         pass

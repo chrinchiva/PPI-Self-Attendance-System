@@ -28,7 +28,7 @@ def test_today_view_states(db, monkeypatch):
     monkeypatch.setattr(bot.ss, "now_local", lambda: MON)
     text, kb = bot.today_view(db, t)
     btns = [b for row in kb.inline_keyboard for b in row]
-    assert any(b.callback_data.startswith("ses:") and b.text.startswith("⚪") for b in btns)
+    assert any(b.callback_data.startswith("ses:") and b.text.startswith("👉") for b in btns)
     assert all(len(b.callback_data.encode()) <= 64 for b in btns)
     ta = att.check_in(db, t, class_id=e.class_id, subject_id=e.subject_id, slot_id=e.slot_id, lat=11.5564, lng=104.9282,
                       now=MON, sent_at=MON).record

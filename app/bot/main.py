@@ -202,7 +202,46 @@ async def noop(c: CallbackQuery):
 
 
 # ------------------------------------------------------------------ today's classes (the "pop" buttons)
-def today_view(db, t: Teacher):
+STATE_ICON = {"open": "🟢", "now": "👉", "early": "⚪", "late": "⛔", "over": "⛔", "done": "✅"}
+
+
+def today_items(db, t: Teacher, now: datetime) -> list[dict]:
+    """Today's classes in time order; a double period is one item. state: see STATE_ICON."""
+    recs = ss.records_by_slot(db, t.id, now.date())  # double periods cover 2 slots
+    rules, testing = cfgs.get_rules(db), testmode.active(db, now)
+    items, shown = [], set()
+    for e, slot in ss.todays_entries(db, t.id, now.date()):
+        r = recs.get(slot.id)
+        if r is not None and r.id in shown:
+            continue
+        prev = items[-1] if items else None
+        # not started yet: merge a double period into one button (one scan)
+        if (r is None and prev and rules.double_period and prev["r"] is None and prev["e"].class_id == e.class_id
+                and prev["e"].subject_id == e.subject_id and prev["last"].shift == slot.shift
+                and prev["last"].number + 1 == slot.number):
+            prev["last"] = slot
+            continue
+        if r is not None:
+            shown.add(r.id)
+        items.append({"e": e, "slot": slot, "last": slot, "r": r})
+    for i in items:
+        cls, sub = db.get(ClassGroup, i["e"].class_id), db.get(Subject, i["e"].subject_id)
+        names = f"{cls.name if cls else '?'} · {sub.name if sub else '?'}"
+        first, last, r = i["slot"], i["last"], i["r"]
+        if r is not None:
+            i["state"] = "open" if r.status == "open" else "done"
+            i["label"], i["data"] = f"{r.slots_label} · {names}", f"tact:{r.id}"
+            continue
+        i["state"] = "now" if testing else ss.start_state(first, last, now, rules.early_in_min, rules.max_late_min)
+        i["label"] = label_of(db, first, cls, sub) if first is last else \
+            f"{first.shift.title()} {first.number}+{last.number} · {first.start:%H:%M}-{last.end:%H:%M} · {names}"
+        i["data"] = f"ses:{first.id}:{i['e'].class_id}:{i['e'].subject_id}"
+        i["opens"] = ss.early_until(first, now, rules.early_in_min)
+    return items
+
+
+def today_view(db, t: Teacher, show_all: bool = False):
+    """Default: only what matters now (👉 can start, 🟢 teaching, ⛔ missed but still running). show_all: the whole day."""
     now = ss.now_local()
     lang = t.lang
     reason = ss.no_class_reason(db, now.date(), t.faculty_id)
@@ -210,34 +249,32 @@ def today_view(db, t: Teacher):
         return tr(lang, "holiday_r", r=reason), ikb([[btn(tr(lang, "b_close"), "x")]])
     if t.id in leave.on_leave_ids(db, now.date()):
         return tr(lang, "on_leave"), ikb([[btn(tr(lang, "b_close"), "x")]])
-    entries = ss.todays_entries(db, t.id, now.date())
-    if not entries:
+    items = today_items(db, t, now)
+    if not items:
         return tr(lang, "no_classes"), ikb([[btn(tr(lang, "b_close"), "x")]])
-    recs = ss.records_by_slot(db, t.id, now.date())  # double periods cover 2 slots
-    rules = cfgs.get_rules(db)
-    rows, prev, shown = [], None, set()
-    for e, slot in entries:
-        cls, sub = db.get(ClassGroup, e.class_id), db.get(Subject, e.subject_id)
-        r = recs.get(slot.id)
-        if r is not None and r.id in shown:
-            continue
-        # not started yet: merge a double period into one button (one scan)
-        if (r is None and prev and rules.double_period and prev["e"].class_id == e.class_id and prev["e"].subject_id == e.subject_id
-                and prev["last"].shift == slot.shift and prev["last"].number + 1 == slot.number and prev["r"] is None):
-            prev["last"] = slot
-            first = prev["slot"]
-            rows[-1] = [btn(f"⚪ {first.shift.title()} {first.number}+{slot.number} · {first.start:%H:%M}-{slot.end:%H:%M} · "
-                            f"{cls.name if cls else '?'} · {sub.name if sub else '?'}", f"ses:{first.id}:{cls.id}:{sub.id}")]
-            continue
-        if r is not None:
-            shown.add(r.id)
-            icon = "🟢" if r.status == "open" else "✅"
-            rows.append([btn(f"{icon} {r.slots_label} · {cls.name if cls else '?'} · {sub.name if sub else '?'}", f"tact:{r.id}")])
-        else:
-            rows.append([btn(f"⚪ {label_of(db, slot, cls, sub)}", f"ses:{slot.id}:{cls.id}:{sub.id}")])
-        prev = {"e": e, "slot": slot, "last": slot, "r": r}
-    rows.append([btn(tr(lang, "b_refresh"), "today"), btn(tr(lang, "b_close"), "x")])
-    return tr(lang, "today_title", d=f"{now:%a %d %b}"), ikb(rows)
+    current = [i for i in items if i["state"] in ("open", "now", "late")]
+    day = f"{now:%a %d %b}"
+    if show_all:
+        text = tr(lang, "today_title", d=day)
+    elif current:
+        text = tr(lang, "now_title", d=day)
+    else:
+        nxt = next((i for i in items if i["state"] == "early"), None)
+        text = tr(lang, "now_next", label=nxt["label"], t=f"{nxt['opens']:%H:%M}") if nxt else tr(lang, "now_none")
+    rows = [[btn(f"{STATE_ICON[i['state']]} {i['label']}", i["data"])] for i in (items if show_all else current)]
+    if show_all and len(current) < len(items):
+        rows.append([btn(tr(lang, "b_hide_other"), "today")])
+    elif len(current) < len(items):
+        rows.append([btn(tr(lang, "b_view_all", n=len(items)), "today:all")])
+    rows.append([btn(tr(lang, "b_refresh"), "today:all" if show_all else "today"), btn(tr(lang, "b_close"), "x")])
+    return text, ikb(rows)
+
+
+def early_text(db, lang: str, slot: SessionSlot) -> str | None:
+    """Message when this session cannot be started yet, else None."""
+    now = ss.now_local()
+    opens = None if testmode.active(db, now) else ss.early_until(slot, now, cfgs.get_rules(db).early_in_min)
+    return tr(lang, "too_early", s=f"{slot.start:%H:%M}", t=f"{opens:%H:%M}") if opens else None
 
 
 async def send_today(m: Message, t: Teacher, db):
@@ -253,12 +290,12 @@ async def classes_btn(m: Message):
             await send_today(m, t, db)
 
 
-@router.callback_query(F.data == "today")
+@router.callback_query(F.data.in_({"today", "today:all"}))
 async def today_cb(c: CallbackQuery):
     with SessionLocal() as db:
         t = get_teacher(db, c.from_user.id)
         if t and t.status == "approved":
-            text, kb = today_view(db, t)
+            text, kb = today_view(db, t, show_all=c.data == "today:all")
             await safe_edit(c.message, text, kb)
     await c.answer()
 
@@ -288,6 +325,10 @@ async def pick_class(c: CallbackQuery):
         t = get_teacher(db, c.from_user.id)
         if not t:
             return await c.answer("/start", show_alert=True)
+        slot = db.get(SessionSlot, slot_id)
+        early = early_text(db, t.lang, slot) if slot else None
+        if early:
+            return await c.answer(early, show_alert=True)
         q = select(ClassGroup).where(ClassGroup.active.is_(True)).order_by(ClassGroup.faculty_id, ClassGroup.year, ClassGroup.name)
         mine = db.scalars(q.where(ClassGroup.faculty_id == t.faculty_id)).all()
         if not mine and testmode.active(db):  # testing before the faculty's classes exist: offer every class
@@ -327,6 +368,9 @@ async def chosen(c: CallbackQuery, state: FSMContext):
         slot, cls, sub = db.get(SessionSlot, int(slot_id)), db.get(ClassGroup, int(cls_id)), db.get(Subject, int(sub_id))
         if not slot:
             return await c.answer(tr(t.lang, "bad_slot"), show_alert=True)
+        early = early_text(db, t.lang, slot)
+        if early:  # tell them now, before asking for the location
+            return await c.answer(early, show_alert=True)
         label, lang = label_of(db, slot, cls, sub), t.lang
     await state.set_state(Flow.wait_loc_in)
     await state.update_data(slot_id=int(slot_id), class_id=int(cls_id), subject_id=int(sub_id))
@@ -442,6 +486,8 @@ def _fmt(lang: str, r: att.Result) -> str:
             late = int((rec.start_time - datetime.combine(rec.day, first.start)).total_seconds() // 60)
             msg += tr(lang, "skipped", late=late, first=first.label, max=r.extra["max"])
         return msg
+    if r.code == "too_early":
+        return tr(lang, "too_early", s=f"{r.extra['start']:%H:%M}", t=f"{r.extra['opens']:%H:%M}")
     if r.code == "too_late":
         return tr(lang, "too_late", m=r.extra["late_min"], max=r.extra["max"])
     if r.code == "checked_out":

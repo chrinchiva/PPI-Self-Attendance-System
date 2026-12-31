@@ -19,6 +19,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from sqlalchemy import delete as sql_delete, func, select
 from sqlalchemy.orm import Session
 
+from ..models import is_real_student
 from ..models import ClassGroup, Student, TimetableEntry
 from . import sessions as ss
 
@@ -41,7 +42,7 @@ def active_classes(db: Session) -> list[ClassGroup]:
 
 
 def active_counts(db: Session) -> dict[int, int]:
-    return dict(db.execute(select(Student.class_id, func.count()).where(Student.status == "active")
+    return dict(db.execute(select(Student.class_id, func.count()).where(Student.status == "active", is_real_student())
                            .group_by(Student.class_id)).all())
 
 
@@ -181,7 +182,7 @@ def placement_workbook(db: Session) -> bytes:
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="1E3A8A")
     for c in classes:
-        for st in db.scalars(select(Student).where(Student.class_id == c.id).order_by(Student.student_code)):
+        for st in db.scalars(select(Student).where(Student.class_id == c.id, is_real_student()).order_by(Student.student_code)):
             ws.append([st.student_code, st.name, label(c), st.status, None, None])
     for col, w in zip("ABCDEF", (16, 28, 44, 12, 44, 12)):
         ws.column_dimensions[col].width = w

@@ -15,6 +15,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..models import is_real_student
 from ..models import ClassGroup, Student
 from . import profiles as prof, student_self as ssf
 
@@ -74,7 +75,7 @@ def workbook(db: Session, with_data: bool = False) -> bytes:
     idx = wb.create_sheet(INDEX)
     idx.append(["sheet", "class", "faculty", "year", "shift", "class_id", "students now"])
     for c in classes:
-        n = len(db.scalars(select(Student.id).where(Student.class_id == c.id, Student.status == "active")).all())
+        n = len(db.scalars(select(Student.id).where(Student.class_id == c.id, Student.status == "active", is_real_student())).all())
         idx.append([names[c.id], c.name, c.faculty.name_en, c.year, c.shift, c.id, n])
     for col, w in zip("ABCDEFG", (24, 24, 28, 6, 10, 9, 12)):
         idx.column_dimensions[col].width = w
@@ -85,7 +86,7 @@ def workbook(db: Session, with_data: bool = False) -> bytes:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="1E3A8A")
         if with_data:
-            for s in db.scalars(select(Student).where(Student.class_id == c.id, Student.status == "active")
+            for s in db.scalars(select(Student).where(Student.class_id == c.id, Student.status == "active", is_real_student())
                                 .order_by(Student.student_code)):
                 ws.append([s.student_code, s.name, s.phone, s.gender, s.dob, s.parent_name, s.parent_phone, s.address, s.email])
         dv = DataValidation(type="list", formula1='"M,F,ប្រុស,ស្រី"', allow_blank=True)
